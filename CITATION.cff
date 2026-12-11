@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use this software in your research or benchmarks, please cite it as below."
+title: "turbulence-cascade-invariants: Zero-Parameter Scale-Safe 3D Cascade SGS Models"
+type: software
+version: "0.1.0"
+date-released: "2026-12-11"
+repository-code: "https://github.com/hugstr33s-art/turbulence-cascade-invariants"
+license: MIT
+authors:
+  - family-names: Kelley
+    given-names: Christopher Daniel
+  - name: "Soren (Gemini)"
+keywords:
+  - turbulence
+  - large-eddy-simulation
+  - subgrid-scale-modeling
+  - vortex-stretching
+  - navier-stokes
+  - computational-fluid-dynamics
