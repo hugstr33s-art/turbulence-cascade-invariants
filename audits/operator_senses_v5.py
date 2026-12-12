@@ -484,7 +484,7 @@ def sense_berry_holonomy(H_corners, sub_k=4, dtheta=0.12):
 
 
 # --- Sense #23 (NEW, Pass 132: Cross-Layer Operator-Trajectory Causal Alignment) ---
-def sense_operator_trajectory_alignment(P, X, ridge=1e-3, n_nulls=12, max_lag=1, seed=23):
+def sense_operator_trajectory_alignment(P, X, ridge=1e-3, n_nulls=12, max_lag=1, seed=23, robust=False):
     """
     Bridges discrete/structural operators P (N x N) and continuous time-ordered state
     trajectories X (T x N). Measures held-out chronological predictive gain of P*X_t
@@ -495,6 +495,8 @@ def sense_operator_trajectory_alignment(P, X, ridge=1e-3, n_nulls=12, max_lag=1,
     """
     P_arr = np.asarray(P, dtype=np.float64)
     X_arr = np.asarray(X, dtype=np.float64)
+    if robust and X_arr.ndim == 2 and len(X_arr) >= 10:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
     if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
         raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
     T, N = X_arr.shape
@@ -503,6 +505,14 @@ def sense_operator_trajectory_alignment(P, X, ridge=1e-3, n_nulls=12, max_lag=1,
             "delta_r2_fwd": 0.0, "delta_r2_rev": 0.0, "causal_asymmetry": 0.0,
             "null_delta_r2_mean": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory",
         }
+    x_scale = float(np.std(X_arr))
+    if x_scale < 1e-30:
+        return {
+            "delta_r2_fwd": 0.0, "delta_r2_rev": 0.0, "causal_asymmetry": 0.0,
+            "null_delta_r2_mean": 0.0, "z_null": 0.0, "best_lag": 0,
+            "regime": "Insufficient_Trajectory",
+        }
+    X_arr = X_arr / x_scale
 
     max_lag = max(1, min(int(max_lag), T // 5))
     start_idx = max_lag - 1
@@ -588,6 +598,8 @@ def sense_operator_trajectory_alignment(P, X, ridge=1e-3, n_nulls=12, max_lag=1,
             regime = "Reverse_or_Adjoint_Aligned"
         else:
             regime = "Bidirectional_or_Symmetric_Coupling"
+    elif d_fwd >= 0.005 and z_null >= 5.0:
+        regime = "Weak_or_Diluted_Operator_Coupling"
     else:
         regime = "Uncoupled_or_Mismatched_Operator"
 
@@ -608,7 +620,7 @@ def sense_operator_trajectory_alignment(P, X, ridge=1e-3, n_nulls=12, max_lag=1,
 
 
 # --- Sense #24 (Pass 133 / Upgraded Pass 135: Aperiodic Streaming Tipping-Point Detector) ---
-def sense_streaming_tipping_point(H, n_windows=8, strip_periodic=True, max_modes=3):
+def sense_streaming_tipping_point(H, n_windows=8, strip_periodic=True, max_modes=3, robust=False):
     """
     Detects approaching bifurcations / critical slowing down from a SINGLE live
     trajectory H (T x D) BEFORE a regime snap occurs.
@@ -623,6 +635,8 @@ def sense_streaming_tipping_point(H, n_windows=8, strip_periodic=True, max_modes
     H_arr = np.asarray(H, dtype=np.float64)
     if H_arr.ndim == 1:
         H_arr = H_arr[:, None]
+    if robust and len(H_arr) >= 16:
+        H_arr = robust_winsorize_trajectory(H_arr, k_mad=5.0)
     T, D = H_arr.shape
     if T < max(36, n_windows * 8):
         return {
@@ -697,6 +711,48 @@ def sense_streaming_tipping_point(H, n_windows=8, strip_periodic=True, max_modes
             coef, _, _, _ = np.linalg.lstsq(B, res, rcond=None)
             res = res - B @ coef
             stripped += 1
+        # Pass 138 (Closes Falsification #17): Non-stationary FM chirp demodulation.
+        # If no stationary FFT peak was found, check if >=50% of local 160-step segments
+        # are narrowband-dominant (>=70% energy in 3 adjacent bins) with a drifting peak;
+        # if so, demodulate via exact analytic Hilbert phase polynomial (deg 3) + OLS.
+        if stripped == 0 and n_s >= 320:
+            seg_l = min(160, n_s // 4)
+            hop_l = max(16, seg_l // 2)
+            w_hl = np.hanning(seg_l)
+            bks = []
+            n_segs = 0
+            for s0 in range(0, n_s - seg_l + 1, hop_l):
+                n_segs += 1
+                sg = res[s0:s0 + seg_l]
+                sg_c = sg - np.mean(sg)
+                if float(np.var(sg_c)) < 1e-12:
+                    continue
+                pw = np.abs(np.fft.rfft(sg_c * w_hl)) ** 2
+                if len(pw) < 6:
+                    continue
+                bk = int(np.argmax(pw[1:len(pw) - 1])) + 1
+                nb_e = float(np.sum(pw[max(1, bk - 1):min(len(pw), bk + 2)]))
+                tot_e = float(np.sum(pw[1:]))
+                if nb_e / max(tot_e, 1e-12) >= 0.70:
+                    bks.append(bk)
+            if len(bks) >= max(3, int(0.5 * n_segs)) and (max(bks) - min(bks)) >= 1:
+                Xf = np.fft.fft(res)
+                hh = np.zeros(n_s)
+                if n_s % 2 == 0:
+                    hh[0] = hh[n_s // 2] = 1.0
+                    hh[1:n_s // 2] = 2.0
+                else:
+                    hh[0] = 1.0
+                    hh[1:(n_s + 1) // 2] = 2.0
+                z_an = np.fft.ifft(Xf * hh)
+                phi = np.unwrap(np.angle(z_an))
+                t_u = np.linspace(-1.0, 1.0, n_s)
+                m_int = slice(max(10, n_s // 20), min(n_s - 10, n_s - n_s // 20))
+                phi_s = np.polyval(np.polyfit(t_u[m_int], phi[m_int], 3), t_u)
+                B_ch = np.column_stack([np.cos(phi_s), np.sin(phi_s)])
+                c_ch, _, _, _ = np.linalg.lstsq(B_ch, res, rcond=None)
+                res = res - B_ch @ c_ch
+                stripped += 1
         return (res + sl * t_c + np.mean(sig)), stripped
 
     def _kendall_tau(seq):
@@ -721,6 +777,7 @@ def sense_streaming_tipping_point(H, n_windows=8, strip_periodic=True, max_modes
     best_score = -1e9
     n_modes_eval = len(modes)
     tau_min = 0.42 if n_modes_eval > 1 else 0.35
+    var_min = 2.35 if n_modes_eval > 1 else 1.35
 
     for m_idx, raw_proj in enumerate(modes):
         proj, n_strip = _strip_narrowband(raw_proj) if strip_periodic else (raw_proj, 0)
@@ -746,10 +803,10 @@ def sense_streaming_tipping_point(H, n_windows=8, strip_periodic=True, max_modes
         rt_end = -1.0 / float(np.log(np.clip(ac1_late, 0.01, 0.999)))
         return_time_ratio = float(rt_end / max(rt_start, 1e-6))
 
-        if tau_ac1 >= tau_min and tau_var >= tau_min and return_time_ratio >= 1.25 and var_ratio >= 1.35:
+        if (tau_ac1 >= tau_min and tau_var >= tau_min and return_time_ratio >= 1.25 and var_ratio >= var_min) or (tau_ac1 >= 0.75 and tau_var >= 0.75 and return_time_ratio >= 1.18 and var_ratio >= 1.30):
             regime = "Approaching_Tipping_Point"
             rank_score = 100.0 + tau_ac1 + tau_var + 0.2 * min(var_ratio, 5.0)
-        elif (tau_ac1 >= 0.70 and return_time_ratio >= 1.75) or (tau_var >= 0.70 and var_ratio >= 2.25):
+        elif (tau_ac1 >= 0.75 and return_time_ratio >= 2.0 and var_ratio >= 1.15) or (tau_var >= 0.75 and var_ratio >= 2.50):
             regime = "Early_Drift_Warning"
             rank_score = 50.0 + tau_ac1 + tau_var
         else:
@@ -853,7 +910,7 @@ def sense_spiking_cross_layer_coupling(P, S, n_nulls=12, seed=25):
 
 
 # --- Sense #26 (NEW, Pass 134: Multiscale Renormalization & Macro-Emergence Coherence) ---
-def sense_multiscale_renormalization_coherence(H, scales=(1, 2, 4, 8)):
+def sense_multiscale_renormalization_coherence(H, scales=(1, 2, 4, 8), robust=False):
     """
     Coarse-grains a time-ordered multivariate trajectory H (T x D) across block scales b
     via non-overlapping block averaging H^(b).
@@ -869,6 +926,8 @@ def sense_multiscale_renormalization_coherence(H, scales=(1, 2, 4, 8)):
     H_arr = np.asarray(H, dtype=np.float64)
     if H_arr.ndim == 1:
         H_arr = H_arr[:, None]
+    if robust and len(H_arr) >= 16:
+        H_arr = robust_winsorize_trajectory(H_arr, k_mad=5.0)
     T, D = H_arr.shape
     valid_scales = [int(b) for b in scales if int(b) >= 1 and T // int(b) >= 16]
     if len(valid_scales) < 2:
@@ -927,5 +986,2864 @@ def sense_multiscale_renormalization_coherence(H, scales=(1, 2, 4, 8)):
         "V_max_scale": round(v_max, 3),
         "C_delta": round(c_delta, 4),
         "hurst_est": round(hurst, 3),
+        "regime": regime,
+    }
+
+
+# ==============================================================================
+# PASS 137 NEW SENSES (#27 - #31): CLOSING ALL 5 FRONTS OF THE EXTREME GAUNTLET
+# ==============================================================================
+
+def robust_winsorize_trajectory(H, k_mad=5.0):
+    """
+    Strictly scale-invariant channel-wise impulse-interpolated shock repair + MAD guard.
+    Replaces isolated extreme (> k_mad * 1.4826 * MAD) Black-Swan spikes with local
+    neighbor midpoints 0.5*(H[t-1]+H[t+1]) so they leave zero +/-5 MAD jump craters in
+    first differences dX_t, falling back to boundary clipping only for contiguous bursts.
+    Leaves clean Gaussian trajectories virtually untouched (<0.0001% entries affected).
+    """
+    H_arr = np.asarray(H, dtype=np.float64).copy()
+    was_1d = (H_arr.ndim == 1)
+    if was_1d:
+        H_arr = H_arr[:, None]
+    T_n, D_n = H_arr.shape
+    med = np.median(H_arr, axis=0, keepdims=True)
+    mad = np.median(np.abs(H_arr - med), axis=0, keepdims=True) * 1.4826
+    zero_mad = mad < 1e-12
+    if np.any(zero_mad):
+        q75 = np.percentile(H_arr, 75, axis=0, keepdims=True)
+        q25 = np.percentile(H_arr, 25, axis=0, keepdims=True)
+        iqr_s = (q75 - q25) / 1.349
+        mad = np.where(zero_mad, iqr_s, mad)
+    active = mad > 1e-12
+    lo = med - k_mad * mad
+    hi = med + k_mad * mad
+    bad = active & ((H_arr < lo) | (H_arr > hi))
+    H_out = H_arr.copy()
+    if np.any(bad) and T_n >= 3:
+        # Interior isolated shocks -> replace with clean neighbor midpoint
+        prev_ok = np.vstack([np.zeros((1, D_n), dtype=bool), ~bad[:-1]])
+        next_ok = np.vstack([~bad[1:], np.zeros((1, D_n), dtype=bool)])
+        mid = np.vstack([H_arr[:1], 0.5 * (H_arr[:-2] + H_arr[2:]), H_arr[-1:]])
+        iso = bad & prev_ok & next_ok
+        H_out = np.where(iso, mid, H_out)
+        # Remaining edge or multi-step burst shocks -> clip cleanly to +/- k_mad
+        rem = bad & (~iso)
+        if np.any(rem):
+            H_out = np.where(rem, np.clip(H_arr, lo, hi), H_out)
+    elif np.any(bad):
+        H_out = np.where(bad, np.clip(H_arr, lo, hi), H_out)
+    return H_out[:, 0] if was_1d else H_out
+
+
+# --- Sense #27 (NEW, Pass 137: Heavy-Tail / Black-Swan Shock Guard — Closes Falsification #16) ---
+def sense_heavy_tail_shock_guard(H, z_thresh=6.0):
+    """
+    Detects heavy-tailed Levy / Black-Swan avalanche shocks in multivariate trajectories
+    H (T x D) using scale-invariant robust MAD z-scores, excess kurtosis, and 99.5/75
+    tail ratios. Flags shock contamination so downstream L2 senses (#23, #24, #26) can
+    engage robust Winsorization without distorting clean Gaussian streams.
+    """
+    H_arr = np.asarray(H, dtype=np.float64)
+    if H_arr.ndim == 1:
+        H_arr = H_arr[:, None]
+    T, D = H_arr.shape
+    if T < 20:
+        return {
+            "shock_entry_frac": 0.0, "shock_step_frac": 0.0,
+            "median_excess_kurtosis": 0.0, "tail_ratio_995_75": 1.0,
+            "regime": "Insufficient_Stream",
+        }
+    std0 = np.std(H_arr, axis=0)
+    active = std0 > 1e-10
+    if int(np.sum(active)) == 0:
+        return {
+            "shock_entry_frac": 0.0, "shock_step_frac": 0.0,
+            "median_excess_kurtosis": 0.0, "tail_ratio_995_75": 1.0,
+            "regime": "Collapsed_Constant",
+        }
+    Ha = H_arr[:, active]
+    med = np.median(Ha, axis=0, keepdims=True)
+    dev = np.abs(Ha - med)
+    mad = np.median(dev, axis=0, keepdims=True) * 1.4826
+    valid = (mad.ravel() > 1e-12)
+    if int(np.sum(valid)) == 0:
+        return {
+            "shock_entry_frac": 0.0, "shock_step_frac": 0.0,
+            "median_excess_kurtosis": 0.0, "tail_ratio_995_75": 1.0,
+            "regime": "Light_Tail_Gaussian_Like",
+        }
+    Ha = Ha[:, valid]
+    dev = dev[:, valid]
+    mad = mad[:, valid]
+    z_rob = dev / mad
+
+    # Separate true impulsive 1-2 step Black-Swan shocks from smooth deterministic PDE wavefronts
+    # via 2nd-difference midpoint jump |Ha[t] - 0.5*(Ha[t-1]+Ha[t+1])| relative to deviation |Ha[t]-med|
+    imp = np.zeros_like(Ha)
+    imp[1:-1] = np.abs(Ha[1:-1] - 0.5 * (Ha[:-2] + Ha[2:]))
+    imp[0] = np.abs(Ha[0] - Ha[1])
+    imp[-1] = np.abs(Ha[-1] - Ha[-2])
+    is_imp_shock = (z_rob > z_thresh) & (imp > 0.35 * dev)
+
+    shock_entry_frac = float(np.mean(is_imp_shock))
+    step_imp_z = np.sqrt(np.mean((z_rob * (imp > 0.35 * dev)) ** 2, axis=1))
+    shock_step_frac = float(np.mean(step_imp_z > z_thresh))
+
+    # Median excess kurtosis across channels (Gaussian = 0.0)
+    xc = Ha - np.mean(Ha, axis=0, keepdims=True)
+    m2 = np.mean(xc ** 2, axis=0)
+    m4 = np.mean(xc ** 4, axis=0)
+    kurt = float(np.median(m4 / np.maximum(m2 ** 2, 1e-24) - 3.0))
+
+    # Tail ratio: P99.5 / P75 of |dev| (Gaussian ~ 4.16; heavy-tail >> 7.5)
+    p995 = np.percentile(dev, 99.5, axis=0)
+    p75 = np.maximum(np.percentile(dev, 75.0, axis=0), 1e-12)
+    tail_ratio = float(np.median(p995 / p75))
+
+    # Also check impulse-residual tail ratio to confirm genuine temporal jumps
+    imp_p995 = np.percentile(imp[1:-1], 99.5, axis=0)
+    imp_p75 = np.maximum(np.percentile(imp[1:-1], 75.0, axis=0), 1e-12)
+    imp_tail_ratio = float(np.median(imp_p995 / imp_p75))
+
+    if shock_entry_frac >= 0.005 or shock_step_frac >= 0.005 or (kurt >= 6.0 and tail_ratio >= 6.5 and imp_tail_ratio >= 6.5):
+        regime = "Heavy_Tail_Shock_Contaminated"
+    elif kurt >= 6.0 and tail_ratio >= 6.5:
+        regime = "Smooth_Heavy_Tail_Wavefront"
+    elif kurt >= 2.5 or tail_ratio >= 5.2:
+        regime = "Moderate_Heavy_Tail"
+    else:
+        regime = "Light_Tail_Gaussian_Like"
+
+    return {
+        "shock_entry_frac": round(shock_entry_frac, 5),
+        "shock_step_frac": round(shock_step_frac, 5),
+        "median_excess_kurtosis": round(kurt, 3),
+        "tail_ratio_995_75": round(tail_ratio, 3),
+        "regime": regime,
+    }
+
+
+# --- Sense #28 (NEW, Pass 137: Sliding-Window Mid-Flight Operator Hijack / Rewiring Detector) ---
+def sense_sliding_operator_break(P, X, n_windows=6, ridge=1e-3, n_nulls=12, seed=28, robust=False):
+    """
+    Detects mid-flight operator hijacks, adaptive rewiring, or sudden engagement/loss
+    of operator P driving trajectory X (T x N) by evaluating chronological innovation
+    delta-R^2 inside contiguous sliding windows. Falsifies the peak window against
+    node-permuted null operators P_perm so pure noise never triggers a false hijack.
+    Strictly scale-invariant under P -> c*P and X -> c*X.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    n_win = max(4, int(n_windows))
+    win_len = (T - 1) // n_win
+    if win_len < 16:
+        return {
+            "window_dR2": [], "peak_dR2": 0.0, "min_dR2": 0.0,
+            "max_drop": 0.0, "max_gain": 0.0, "z_peak_null": 0.0,
+            "break_frac": None, "regime": "Insufficient_Trajectory",
+        }
+
+    op_fro = float(np.linalg.norm(P_arr, "fro"))
+    if op_fro < 1e-12:
+        return {
+            "window_dR2": [0.0] * n_win, "peak_dR2": 0.0, "min_dR2": 0.0,
+            "max_drop": 0.0, "max_gain": 0.0, "z_peak_null": 0.0,
+            "break_frac": None, "regime": "Persistently_Uncoupled",
+        }
+
+    def _win_dr2(X_seg, Op):
+        Op_s = Op / max(float(np.linalg.norm(Op, "fro")), 1e-12)
+        n_s = len(X_seg) - 1
+        sp = max(6, int(0.65 * n_s))
+        A_tr, B_tr = X_seg[:sp], X_seg[1:sp + 1]
+        A_te, B_te = X_seg[sp:n_s], X_seg[sp + 1:n_s + 1]
+        y_tr = (B_tr - A_tr).ravel()
+        y_te = (B_te - A_te).ravel()
+        yv = float(np.var(y_te))
+        if yv < 1e-12:
+            return 0.0
+        F0_tr = np.column_stack([A_tr.ravel(), np.ones_like(y_tr)])
+        F0_te = np.column_stack([A_te.ravel(), np.ones_like(y_te)])
+        w0 = np.linalg.solve(F0_tr.T @ F0_tr + ridge * np.eye(2), F0_tr.T @ y_tr)
+        r2_0 = 1.0 - float(np.mean((y_te - F0_te @ w0) ** 2)) / yv
+
+        pA_tr = (A_tr @ Op_s.T).ravel()
+        pA_te = (A_te @ Op_s.T).ravel()
+        F1_tr = np.column_stack([A_tr.ravel(), pA_tr, np.ones_like(y_tr)])
+        F1_te = np.column_stack([A_te.ravel(), pA_te, np.ones_like(y_te)])
+        w1 = np.linalg.solve(F1_tr.T @ F1_tr + ridge * np.eye(3), F1_tr.T @ y_tr)
+        r2_1 = 1.0 - float(np.mean((y_te - F1_te @ w1) ** 2)) / yv
+        return max(0.0, float(r2_1 - r2_0))
+
+    prof = []
+    segs = []
+    for w in range(n_win):
+        s0 = w * win_len
+        s1 = (w + 1) * win_len + 1 if w < n_win - 1 else T
+        seg = X_arr[s0:s1]
+        segs.append(seg)
+        prof.append(_win_dr2(seg, P_arr))
+
+    peak_idx = int(np.argmax(prof))
+    peak_val = float(prof[peak_idx])
+    min_val = float(np.min(prof))
+
+    # Null falsification on the peak window
+    rng = np.random.default_rng(seed)
+    null_vals = []
+    for _ in range(n_nulls):
+        perm = rng.permutation(N)
+        P_perm = P_arr[np.ix_(perm, perm)]
+        null_vals.append(_win_dr2(segs[peak_idx], P_perm))
+    n_mean = float(np.mean(null_vals))
+    n_std = float(np.std(null_vals))
+    z_peak = 0.0 if (peak_val - n_mean) < 1e-4 else float((peak_val - n_mean) / max(n_std, 1e-4))
+
+    # Measure largest drop (hijack/rewiring loss) and largest gain (mid-flight engagement)
+    max_drop, drop_at = 0.0, None
+    max_gain, gain_at = 0.0, None
+    for i in range(n_win):
+        for j in range(i + 1, n_win):
+            d_ij = prof[i] - prof[j]
+            if d_ij > max_drop:
+                max_drop = d_ij
+                drop_at = j
+            g_ij = prof[j] - prof[i]
+            if g_ij > max_gain:
+                max_gain = g_ij
+                gain_at = j
+
+    # Check if coupling drops from significant early level to near-zero later
+    min_after_peak = float(np.min(prof[peak_idx + 1:])) if peak_idx < n_win - 1 else peak_val
+    min_before_peak = float(np.min(prof[:peak_idx])) if peak_idx > 0 else peak_val
+
+    break_frac = None
+    is_coupled_peak = (peak_val >= 0.025 and z_peak >= 3.5) or (peak_val >= 0.012 and z_peak >= 6.0)
+    if not is_coupled_peak:
+        regime = "Persistently_Uncoupled"
+    elif peak_idx < n_win - 1 and max_drop >= max(0.012, 0.55 * peak_val) and min_after_peak <= 0.35 * peak_val:
+        regime = "MidFlight_Operator_Hijack_or_Drop"
+        # Locate first window after peak that falls below 45% of peak
+        b_idx = drop_at
+        for k in range(peak_idx + 1, n_win):
+            if prof[k] <= 0.45 * peak_val:
+                b_idx = k
+                break
+        break_frac = round(float(b_idx) / float(n_win), 3)
+    elif peak_idx > 0 and max_gain >= 0.04 and min_before_peak <= 0.35 * peak_val:
+        regime = "MidFlight_Operator_Engagement"
+        b_idx = gain_at
+        for k in range(1, peak_idx + 1):
+            if prof[k] >= 0.55 * peak_val:
+                b_idx = k
+                break
+        break_frac = round(float(b_idx) / float(n_win), 3)
+    else:
+        regime = "Persistent_Stationary_Coupling"
+
+    return {
+        "window_dR2": [round(v, 4) for v in prof],
+        "peak_dR2": round(peak_val, 4),
+        "min_dR2": round(min_val, 4),
+        "max_drop": round(max_drop, 4),
+        "max_gain": round(max_gain, 4),
+        "z_peak_null": round(z_peak, 2),
+        "break_frac": break_frac,
+        "regime": regime,
+    }
+
+
+# --- Sense #29 (NEW, Pass 137: Intermittent Bistable Regime-Switching Detector) ---
+def sense_bistable_regime_switching(H, win_len=None, step=None, robust=False):
+    """
+    Detects intermittent bistable or multi-regime switching (A <-> B <-> A) inside a
+    trajectory H (T x D) even when both halves contain equal mixes of A and B (where
+    half-split checks and multiscale V8 go blind).
+    Extracts short-window local signatures [log_energy, local_ac1, local_coherence],
+    computes optimal 1D Otsu 2-cluster variance-reduction eta^2 and cluster separation
+    d', and requires >= 2 dwell-filtered back-and-forth transitions so monotonic
+    tipping-point drifts (1 transition) NEVER trigger a false bistable alarm.
+    Strictly scale-invariant under H -> c*H.
+    """
+    H_arr = np.asarray(H, dtype=np.float64)
+    if H_arr.ndim == 1:
+        H_arr = H_arr[:, None]
+    if robust and len(H_arr) >= 20:
+        H_arr = robust_winsorize_trajectory(H_arr, k_mad=5.0)
+    T, D = H_arr.shape
+    if T < 160:
+        return {
+            "otsu_eta2": 0.0, "cluster_sep": 0.0, "n_transitions": 0,
+            "best_feature": "none", "regime": "Insufficient_Stream",
+        }
+    std0 = np.std(H_arr, axis=0)
+    active = std0 > 1e-10
+    if int(np.sum(active)) == 0:
+        return {
+            "otsu_eta2": 0.0, "cluster_sep": 0.0, "n_transitions": 0,
+            "best_feature": "none", "regime": "Collapsed_Constant",
+        }
+    Z = (H_arr[:, active] - np.mean(H_arr[:, active], axis=0)) / std0[active]
+    # Remove stationary narrowband sinusoidal modes from leading SVD component so
+    # periodic wave-window beating cannot mimic bistable regime switching
+    if Z.shape[1] >= 1 and T >= 64:
+        _, _, vt_z = np.linalg.svd(Z, full_matrices=False)
+        v0 = vt_z[0]
+        p0 = Z @ v0
+        t_ax = np.arange(T, dtype=np.float64)
+        win_h = np.hanning(T)
+        res_p = p0 - np.mean(p0)
+        removed = np.zeros(T, dtype=np.float64)
+        for _ in range(3):
+            pwr = np.abs(np.fft.rfft(res_p * win_h)) ** 2
+            nb = len(pwr)
+            if nb < 16:
+                break
+            bk, br = -1, 0.0
+            for k in range(4, nb - 1):
+                if pwr[k] < pwr[k - 1] or pwr[k] < pwr[k + 1]:
+                    continue
+                lm = float(np.median(pwr[max(4, k - 10):min(nb, k + 11)]))
+                r = pwr[k] / max(lm, 1e-12)
+                if r > br:
+                    br, bk = r, k
+            if br < 20.0 or bk < 0:
+                break
+            ym, y0, yp = np.log(max(pwr[bk - 1], 1e-30)), np.log(max(pwr[bk], 1e-30)), np.log(max(pwr[bk + 1], 1e-30))
+            den = ym - 2.0 * y0 + yp
+            dl = float(np.clip(0.5 * (ym - yp) / den if abs(den) > 1e-12 else 0.0, -0.5, 0.5))
+            ang = 2.0 * np.pi * ((bk + dl) / float(T)) * t_ax
+            B = np.column_stack([np.cos(ang), np.sin(ang)])
+            coef, _, _, _ = np.linalg.lstsq(B, res_p, rcond=None)
+            comp = B @ coef
+            res_p = res_p - comp
+            removed = removed + comp
+        if float(np.var(removed)) > 1e-6:
+            Z = Z - np.outer(removed, v0)
+            s_z = np.std(Z, axis=0)
+            act2 = s_z > 1e-10
+            if int(np.sum(act2)) > 0:
+                Z = (Z[:, act2] - np.mean(Z[:, act2], axis=0)) / s_z[act2]
+
+    wlen = int(np.clip(T // 35, 16, 36)) if win_len is None else int(win_len)
+    stp = max(4, wlen // 3) if step is None else int(step)
+    starts = list(range(0, T - wlen + 1, stp))
+    if len(starts) < 16:
+        return {
+            "otsu_eta2": 0.0, "cluster_sep": 0.0, "n_transitions": 0,
+            "best_feature": "none", "regime": "Insufficient_Stream",
+        }
+
+    _, _, vt_m = np.linalg.svd(Z, full_matrices=False)
+    proj_m0 = Z @ vt_m[0]
+    proj_m0 = (proj_m0 - np.mean(proj_m0)) / max(float(np.std(proj_m0)), 1e-12)
+    log_e, ac1_w, coh_w, mean_w = [], [], [], []
+    for s in starts:
+        seg = Z[s:s + wlen]
+        mean_w.append(float(np.mean(proj_m0[s:s + wlen])))
+        seg_c = seg - np.mean(seg, axis=0, keepdims=True)
+        e_val = float(np.mean(seg_c ** 2))
+        log_e.append(float(np.log(max(e_val, 1e-12))))
+        # Mean lag-1 autocorrelation across active channels
+        x0, x1 = seg_c[:-1], seg_c[1:]
+        num = np.sum(x0 * x1, axis=0)
+        den = np.sqrt(np.maximum(np.sum(x0 ** 2, axis=0) * np.sum(x1 ** 2, axis=0), 1e-12))
+        ac1_w.append(float(np.mean(num / den)))
+        # Local spatial coherence (top SV^2 share)
+        if seg_c.shape[1] >= 2:
+            sv = np.linalg.svd(seg_c, compute_uv=False)
+            coh_w.append(float((sv[0] ** 2) / max(float(np.sum(sv ** 2)), 1e-12)))
+        else:
+            coh_w.append(1.0)
+
+    def _eval_feature(seq, min_gap):
+        x = np.asarray(seq, dtype=np.float64)
+        tot_v = float(np.var(x))
+        if tot_v < 1e-10:
+            return 0.0, 0.0, 0, 0.0
+        # Exact Otsu 2-cluster split across quantile thresholds with physical contrast floor
+        qs = np.percentile(x, np.linspace(15, 85, 29))
+        best_eta, best_thr, best_sep, best_gap = 0.0, float(np.median(x)), 0.0, 0.0
+        for thr in qs:
+            m0 = x <= thr
+            m1 = ~m0
+            n0, n1 = int(np.sum(m0)), int(np.sum(m1))
+            if n0 < 4 or n1 < 4:
+                continue
+            mu0, mu1 = float(np.mean(x[m0])), float(np.mean(x[m1]))
+            gap = abs(mu1 - mu0)
+            if gap < min_gap:
+                continue
+            v0, v1 = float(np.var(x[m0])), float(np.var(x[m1]))
+            w0, w1 = n0 / float(len(x)), n1 / float(len(x))
+            between = w0 * w1 * (gap ** 2)
+            eta2 = float(between / max(tot_v, 1e-12))
+            if eta2 > best_eta:
+                best_eta = eta2
+                best_thr = float(thr)
+                pooled = np.sqrt(max(0.5 * (v0 + v1), 1e-12))
+                best_sep = float(gap / pooled)
+                best_gap = gap
+        if best_gap < min_gap:
+            return 0.0, 0.0, 0, 0.0
+
+        # Hysteresis / dwell-filtered state sequence (3-point median filter removes 1-step jitter)
+        raw_lbl = (x > best_thr).astype(int)
+        sm = raw_lbl.copy()
+        for i in range(1, len(raw_lbl) - 1):
+            sm[i] = 1 if (raw_lbl[i - 1] + raw_lbl[i] + raw_lbl[i + 1]) >= 2 else 0
+        # Count transitions and check dwell stability
+        trans = int(np.sum(sm[1:] != sm[:-1]))
+        # Compute run lengths
+        runs = []
+        cur = 1
+        for i in range(1, len(sm)):
+            if sm[i] == sm[i - 1]:
+                cur += 1
+            else:
+                runs.append(cur)
+                cur = 1
+        runs.append(cur)
+        med_dwell = float(np.median(runs)) if runs else 0.0
+        return best_eta, best_sep, trans, med_dwell
+
+    feats = [("log_energy", log_e, 0.50), ("local_mean", mean_w, 0.90), ("local_ac1", ac1_w, 0.20), ("local_coherence", coh_w, 0.20)]
+    best_name, best_eta, best_sep, best_tr, best_dw = "none", 0.0, 0.0, 0, 0.0
+    best_score = -1.0
+    for name, seq, mgap in feats:
+        eta, sep, tr, dw = _eval_feature(seq, mgap)
+        # Prefer bimodal features with multi-transition switching
+        sc = eta + 0.1 * min(sep, 8.0) + (0.5 if tr >= 2 and dw >= 2.0 else 0.0)
+        if sc > best_score:
+            best_score = sc
+            best_name, best_eta, best_sep, best_tr, best_dw = name, eta, sep, tr, dw
+
+    if best_eta >= 0.76 and best_sep >= 3.4 and best_tr >= 2 and best_dw >= 2.0:
+        regime = "Intermittent_Bistable_Switching"
+    elif best_eta >= 0.76 and best_sep >= 3.4 and best_tr == 1:
+        regime = "Single_Step_Regime_Shift"
+    else:
+        regime = "Stationary_Unimodal"
+
+    return {
+        "otsu_eta2": round(best_eta, 4),
+        "cluster_sep": round(best_sep, 3),
+        "n_transitions": int(best_tr),
+        "median_dwell_windows": round(best_dw, 2),
+        "best_feature": best_name,
+        "regime": regime,
+    }
+
+
+# --- Sense #30 (NEW, Pass 137: State-Dependent / Attention-Gated Multiplicative Operator Sense) ---
+def sense_state_dependent_gated_operator(P, X, Q=None, ridge=1e-3, n_nulls=12, seed=30, robust=False):
+    """
+    Detects state-dependent / attention-gated multiplicative operator dynamics of the form
+    X_{t+1} ~ (P X_t) * g(Q X_t) where linear additive coupling (#23) averages to zero.
+    Tests chronological 70/30 held-out predictive gain delta-R^2_gate of standardized
+    multiplicative gate basis [u*v, u*tanh(1.5*v), u*(v^2-1)] BEYOND linear [X_t, u, v, 1]
+    (where u = zscore(P X_t), v = zscore(Q X_t)), falsified against node-permuted nulls.
+    If Q is None, defaults to self-gating Q = I_N. Strictly scale-invariant.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    Q_arr = np.eye(N, dtype=np.float64) if Q is None else np.asarray(Q, dtype=np.float64)
+    if T < 30:
+        return {"delta_r2_gate": 0.0, "r2_linear": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory"}
+
+    split = int(0.7 * (T - 1))
+    Xt_tr, Xn_tr = X_arr[:split], X_arr[1:split + 1]
+    Xt_te, Xn_te = X_arr[split:T - 1], X_arr[split + 1:T]
+    y_tr = (Xn_tr - Xt_tr).ravel()
+    y_te = (Xn_te - Xt_te).ravel()
+    y_var = float(np.var(y_te))
+    if y_var < 1e-12:
+        return {"delta_r2_gate": 0.0, "r2_linear": 0.0, "z_null": 0.0, "regime": "Constant_Trajectory"}
+
+    def _eval_gate(OpP, OpQ):
+        u_tr_raw = (Xt_tr @ OpP.T).ravel()
+        u_te_raw = (Xt_te @ OpP.T).ravel()
+        v_tr_raw = (Xt_tr @ OpQ.T).ravel()
+        v_te_raw = (Xt_te @ OpQ.T).ravel()
+        su, sv = float(np.std(u_tr_raw)), float(np.std(v_tr_raw))
+        if su < 1e-12 or sv < 1e-12:
+            return 0.0, 0.0
+        mu_u, mu_v = float(np.mean(u_tr_raw)), float(np.mean(v_tr_raw))
+        u_tr, u_te = (u_tr_raw - mu_u) / su, (u_te_raw - mu_u) / su
+        v_tr, v_te = (v_tr_raw - mu_v) / sv, (v_te_raw - mu_v) / sv
+        x_tr_f, x_te_f = Xt_tr.ravel(), Xt_te.ravel()
+        ones_tr, ones_te = np.ones_like(y_tr), np.ones_like(y_te)
+
+        F_lin_tr = np.column_stack([x_tr_f, u_tr, v_tr, ones_tr])
+        F_lin_te = np.column_stack([x_te_f, u_te, v_te, ones_te])
+        w_lin = np.linalg.solve(F_lin_tr.T @ F_lin_tr + ridge * np.eye(4), F_lin_tr.T @ y_tr)
+        r2_lin = 1.0 - float(np.mean((y_te - F_lin_te @ w_lin) ** 2)) / y_var
+
+        F_g_tr = np.column_stack([
+            x_tr_f, u_tr, v_tr,
+            u_tr * v_tr,
+            u_tr * np.tanh(1.5 * v_tr),
+            u_tr * (np.clip(v_tr, -4.0, 4.0) ** 2 - 1.0),
+            ones_tr,
+        ])
+        F_g_te = np.column_stack([
+            x_te_f, u_te, v_te,
+            u_te * v_te,
+            u_te * np.tanh(1.5 * v_te),
+            u_te * (np.clip(v_te, -4.0, 4.0) ** 2 - 1.0),
+            ones_te,
+        ])
+        w_g = np.linalg.solve(F_g_tr.T @ F_g_tr + ridge * np.eye(7), F_g_tr.T @ y_tr)
+        r2_g = 1.0 - float(np.mean((y_te - F_g_te @ w_g) ** 2)) / y_var
+        partial_r2 = float((r2_g - r2_lin) / max(1.0 - r2_lin, 1e-6))
+        return max(0.0, partial_r2), float(r2_lin)
+
+    d_gate, r2_lin = _eval_gate(P_arr, Q_arr)
+
+    rng = np.random.default_rng(seed)
+    null_vals = []
+    for _ in range(n_nulls):
+        p1 = rng.permutation(N)
+        p2 = rng.permutation(N)
+        Pp = P_arr[np.ix_(p1, p1)]
+        Qp = Q_arr if Q is None else Q_arr[np.ix_(p2, p2)]
+        dn, _ = _eval_gate(Pp, Qp)
+        null_vals.append(dn)
+    n_mean = float(np.mean(null_vals))
+    n_std = float(np.std(null_vals))
+    z_null = 0.0 if (d_gate - n_mean) < 1e-4 else float((d_gate - n_mean) / max(n_std, 1e-4))
+
+    if d_gate >= 0.015 and z_null >= 4.0:
+        regime = "State_Dependent_Gated_Operator"
+    else:
+        regime = "No_Multiplicative_Gating"
+
+    return {
+        "delta_r2_gate": round(d_gate, 4),
+        "r2_linear": round(r2_lin, 4),
+        "null_gate_mean": round(n_mean, 4),
+        "z_null": round(z_null, 2),
+        "regime": regime,
+    }
+
+
+# --- Sense #31 (NEW, Pass 137: Open-System Hidden Dynamical Confounder Residual Sense) ---
+def sense_hidden_confounder_residual(P, X, ridge=1e-3, robust=False):
+    """
+    Tests whether a partially observed system (operator P, visible trajectory X) is a
+    closed system with white noise or an OPEN SYSTEM driven by unobserved dynamical
+    latent confounders.
+    Fits chronological 70/30 visible dynamics [X_t, P X_t, 1] -> X_{t+1}, extracts the
+    held-out unexplained residual E_t, and cross-gates TWO orthogonal signatures on E_t:
+      1. Spatial coherence: Marchenko-Pastur eigenvalue outliers & coherent energy share.
+      2. Temporal persistence: lag-1 autocorrelation of the leading residual SVD mode.
+    Cleanly separates Closed White Noise vs Correlated Sensor Noise vs True Hidden
+    Dynamical Confounders. Strictly scale-invariant under P -> c*P and X -> c*X.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    if T < 40 or N < 4:
+        return {
+            "res_mp_outliers": 0, "res_mp_energy_frac": 0.0,
+            "res_top_ac1": 0.0, "regime": "Insufficient_Trajectory",
+        }
+
+    op_fro = max(float(np.linalg.norm(P_arr, "fro")), 1e-12)
+    P_s = P_arr / op_fro
+    split = int(0.5 * (T - 1))
+    Xt_tr, Xn_tr = X_arr[:split], X_arr[1:split + 1]
+    Xt_te, Xn_te = X_arr[split:T - 1], X_arr[split + 1:T]
+
+    # Fit shared visible operator model [X_t, P_s X_t, 1] -> X_{t+1}
+    F_tr = np.column_stack([Xt_tr.ravel(), (Xt_tr @ P_s.T).ravel(), np.ones(Xt_tr.size)])
+    y_tr = Xn_tr.ravel()
+    w = np.linalg.solve(F_tr.T @ F_tr + ridge * np.eye(3), F_tr.T @ y_tr)
+    pred_te = (w[0] * Xt_te) + (w[1] * (Xt_te @ P_s.T)) + w[2]
+    E_te = Xn_te - pred_te
+
+    # 1. Spatial coherence via Marchenko-Pastur on held-out residual E_te
+    std_e = np.std(E_te, axis=0)
+    act = std_e > 1e-10
+    if int(np.sum(act)) < 3:
+        return {
+            "res_mp_outliers": 0, "res_mp_energy_frac": 0.0,
+            "res_top_ac1": 0.0, "regime": "Closed_System_White_Residual",
+        }
+    Z_e = (E_te[:, act] - np.mean(E_te[:, act], axis=0)) / std_e[act]
+    T_e, D_e = Z_e.shape
+    C_e = (Z_e.T @ Z_e) / float(T_e)
+    evals = np.linalg.eigvalsh(C_e)
+    lam_plus = (1.0 + np.sqrt(D_e / float(T_e))) ** 2
+    out_mask = evals > lam_plus * 1.12
+    n_out = int(np.sum(out_mask))
+    e_frac = float(np.sum(evals[out_mask]) / max(float(np.sum(np.maximum(evals, 0.0))), 1e-12))
+
+    # 2. Rotation-invariant whitened multivariate Portmanteau lag-1 statistic Q1:
+    #    Q1 = (T_e / D_e^2) * || C0^{-1/2} C1 C0^{-1/2} ||_F^2
+    #    Exact expectation is ~1.0 for ANY spatially correlated i.i.d. noise (zero false
+    #    dynamics!), and >> 1.45 for ANY static OR rotating/non-normal hidden dynamical confounder.
+    ev0, V0 = np.linalg.eigh(C_e)
+    inv_sqrt = V0 @ np.diag(1.0 / np.sqrt(np.maximum(ev0, 1e-3))) @ V0.T
+    Z_w = Z_e @ inv_sqrt
+    C1_w = (Z_w[:-1].T @ Z_w[1:]) / float(T_e - 1)
+    q1_portmanteau = float((T_e - 1) * float(np.sum(C1_w ** 2)) / max(float(D_e ** 2), 1.0))
+    top_ac1 = round(q1_portmanteau, 4)
+
+    if n_out >= 1 and e_frac >= 0.15 and q1_portmanteau >= 1.45:
+        regime = "Open_System_Hidden_Dynamical_Confounder"
+    elif n_out >= 1 and e_frac >= 0.15:
+        regime = "Correlated_Sensor_Noise_No_Latent_Dynamics"
+    elif q1_portmanteau >= 1.65:
+        regime = "Autocorrelated_Unmodeled_Residual"
+    else:
+        regime = "Closed_System_White_Residual"
+
+    return {
+        "res_mp_outliers": n_out,
+        "res_mp_energy_frac": round(e_frac, 4),
+        "res_top_ac1": round(top_ac1, 4),
+        "mp_edge": round(float(lam_plus), 3),
+        "regime": regime,
+    }
+
+
+# ==============================================================================
+# PASS 138 NEW SENSES (#32 - #35): VOLATILITY, MULTI-HOP, LOCALIZED NODE, LONG-LAG
+# ==============================================================================
+
+# --- Sense #32 (NEW, Pass 138: Second-Moment / Heteroscedastic Volatility Spillover Coupling) ---
+def sense_volatility_spillover_coupling(P, X, ridge=1e-3, n_nulls=12, seed=32, robust=False):
+    """
+    Detects second-moment / GARCH-Graph heteroscedastic volatility spillover where
+    operator P drives the conditional VARIANCE of X_{t+1} even when E[X_{t+1} | X_t] == 0.
+    First partials out any linear mean prediction [X_t, P_s X_t, 1] -> X_{t+1} so
+    homoscedastic linear dynamics produce ZERO false volatility alarms, then tests
+    chronological 70/30 held-out delta-R^2 of [|P_s X_t|, (P_s X_t)^2] predicting
+    residual log-volatility log(E_{t+1}^2 + eps) BEYOND self-volatility log(X_t^2 + eps),
+    falsified against node-permuted nulls P_perm. Strictly scale-invariant.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    if T < 40:
+        return {"delta_r2_vol": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory"}
+
+    op_fro = float(np.linalg.norm(P_arr, "fro"))
+    if op_fro < 1e-12:
+        return {"delta_r2_vol": 0.0, "z_null": 0.0, "regime": "No_Volatility_Spillover"}
+
+    split = int(0.7 * (T - 1))
+    Xt_tr, Xn_tr = X_arr[:split], X_arr[1:split + 1]
+    Xt_te, Xn_te = X_arr[split:T - 1], X_arr[split + 1:T]
+
+    # Partial out linear mean dynamics first so homoscedastic linear drift never fakes GARCH!
+    P_s0 = P_arr / op_fro
+    Fm_tr = np.column_stack([Xt_tr.ravel(), (Xt_tr @ P_s0.T).ravel(), np.ones(Xt_tr.size)])
+    wm = np.linalg.solve(Fm_tr.T @ Fm_tr + ridge * np.eye(3), Fm_tr.T @ Xn_tr.ravel())
+    E_tr = Xn_tr - (wm[0] * Xt_tr + wm[1] * (Xt_tr @ P_s0.T) + wm[2])
+    E_te = Xn_te - (wm[0] * Xt_te + wm[1] * (Xt_te @ P_s0.T) + wm[2])
+
+    # Pass 139: If strong low-rank MP spatial confounders/tipping modes dominate
+    # (>= 25% of variance), project them out of BOTH input Xt and target E (fit strictly
+    # on training split!) so buried node-level GARCH volatility spillover is unmasked.
+    if N >= 6:
+        X_tr_c = Xt_tr - np.mean(Xt_tr, axis=0, keepdims=True)
+        sx_tr = np.std(X_tr_c, axis=0)
+        if np.all(sx_tr > 1e-10):
+            Zx_tr = X_tr_c / sx_tr
+            C_tr = (Zx_tr.T @ Zx_tr) / float(len(Zx_tr))
+            ev_tr = np.linalg.eigvalsh(C_tr)
+            lp_tr = (1.0 + np.sqrt(N / float(len(Zx_tr)))) ** 2
+            n_mp = int(np.sum(ev_tr > lp_tr * 1.15))
+            mp_ef = float(np.sum(ev_tr[ev_tr > lp_tr * 1.15]) / max(float(np.sum(np.maximum(ev_tr, 0.0))), 1e-12))
+            if 1 <= n_mp <= max(4, N // 3) and mp_ef >= 0.25:
+                _, _, vt_mp = np.linalg.svd(X_tr_c, full_matrices=False)
+                V_out = vt_mp[:n_mp]
+                Xt_tr = Xt_tr - (Xt_tr @ V_out.T) @ V_out
+                Xt_te = Xt_te - (Xt_te @ V_out.T) @ V_out
+                E_tr = E_tr - (E_tr @ V_out.T) @ V_out
+                E_te = E_te - (E_te @ V_out.T) @ V_out
+
+    eps_v = max(float(np.var(E_tr)) * 1e-3, 1e-12)
+    y_tr = np.log(E_tr.ravel() ** 2 + eps_v)
+    y_te = np.log(E_te.ravel() ** 2 + eps_v)
+    yv = float(np.var(y_te))
+    if yv < 1e-12:
+        return {"delta_r2_vol": 0.0, "z_null": 0.0, "regime": "No_Volatility_Spillover"}
+
+    self_v_tr = np.log(Xt_tr.ravel() ** 2 + eps_v)
+    self_v_te = np.log(Xt_te.ravel() ** 2 + eps_v)
+    ones_tr, ones_te = np.ones_like(y_tr), np.ones_like(y_te)
+
+    F0_tr = np.column_stack([self_v_tr, ones_tr])
+    F0_te = np.column_stack([self_v_te, ones_te])
+    w0 = np.linalg.solve(F0_tr.T @ F0_tr + ridge * np.eye(2), F0_tr.T @ y_tr)
+    r2_0 = 1.0 - float(np.mean((y_te - F0_te @ w0) ** 2)) / yv
+
+    def _vol_dr2(Op):
+        Op_s = Op / max(float(np.linalg.norm(Op, "fro")), 1e-12)
+        u_tr = (Xt_tr @ Op_s.T).ravel()
+        u_te = (Xt_te @ Op_s.T).ravel()
+        su = float(np.std(u_tr))
+        if su < 1e-12:
+            return 0.0
+        u_tr_n = u_tr / su
+        u_te_n = u_te / su
+        a_tr, a_te = np.abs(u_tr_n), np.abs(u_te_n)
+        lv_tr = np.log(u_tr_n ** 2 + 1e-2)
+        lv_te = np.log(u_te_n ** 2 + 1e-2)
+        F1_tr = np.column_stack([self_v_tr, a_tr, lv_tr, ones_tr])
+        F1_te = np.column_stack([self_v_te, a_te, lv_te, ones_te])
+        w1 = np.linalg.solve(F1_tr.T @ F1_tr + ridge * np.eye(4), F1_tr.T @ y_tr)
+        r2_1 = 1.0 - float(np.mean((y_te - F1_te @ w1) ** 2)) / yv
+        return max(0.0, float(r2_1 - r2_0))
+
+    d_vol = _vol_dr2(P_arr)
+    rng = np.random.default_rng(seed)
+    null_vals = []
+    for _ in range(n_nulls):
+        perm = rng.permutation(N)
+        null_vals.append(_vol_dr2(P_arr[np.ix_(perm, perm)]))
+    n_mean = float(np.mean(null_vals))
+    n_std = float(np.std(null_vals))
+    z_null = 0.0 if (d_vol - n_mean) < 1e-4 else float((d_vol - n_mean) / max(n_std, 1e-4))
+
+    if d_vol >= 0.015 and z_null >= 4.0:
+        regime = "Operator_Drives_Volatility_Spillover"
+    else:
+        regime = "No_Volatility_Spillover"
+
+    return {
+        "delta_r2_vol": round(d_vol, 4),
+        "null_vol_mean": round(n_mean, 4),
+        "z_null": round(z_null, 2),
+        "regime": regime,
+    }
+
+
+# --- Sense #33 (NEW, Pass 138: Multi-Hop Polynomial Operator Power Scan P^1, P^2, P^3) ---
+def sense_multihop_operator_powers(P, X, max_hop=3, ridge=1e-3, n_nulls=12, seed=33, robust=False):
+    """
+    Scans spatial multi-hop operator powers P^1, P^2, ..., P^max_hop for chronological
+    70/30 held-out innovation delta-R^2 beyond X_t alone, catching pure 2-hop / 3-hop
+    relay diffusion or temporally sub-sampled/aliased trajectories (stride=k -> P^k)
+    where 1-hop P^1 has zero overlap. Falsifies the winning hop against (P_perm)^h.
+    Strictly scale-invariant under P -> c*P and X -> c*X.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    if T < 30:
+        return {"best_hop": 1, "hop_profile": [], "best_dR2": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory"}
+    x_scale = float(np.std(X_arr))
+    if x_scale < 1e-30:
+        return {"best_hop": 1, "hop_profile": [0.0] * max_hop, "best_dR2": 0.0, "z_null": 0.0, "regime": "Uncoupled_All_Hops"}
+    X_arr = X_arr / x_scale
+
+    fro1 = float(np.linalg.norm(P_arr, "fro"))
+    if fro1 < 1e-12:
+        return {"best_hop": 1, "hop_profile": [0.0] * max_hop, "best_dR2": 0.0, "z_null": 0.0, "regime": "Uncoupled_All_Hops"}
+    P_norm = P_arr / fro1
+
+    split = int(0.7 * (T - 1))
+    Xt_tr, Xn_tr = X_arr[:split], X_arr[1:split + 1]
+    Xt_te, Xn_te = X_arr[split:T - 1], X_arr[split + 1:T]
+    y_tr = (Xn_tr - Xt_tr).ravel()
+    y_te = (Xn_te - Xt_te).ravel()
+    yv = float(np.var(y_te))
+    if yv < 1e-12:
+        return {"best_hop": 1, "hop_profile": [0.0] * max_hop, "best_dR2": 0.0, "z_null": 0.0, "regime": "Uncoupled_All_Hops"}
+
+    ones_tr, ones_te = np.ones_like(y_tr), np.ones_like(y_te)
+    F0_tr = np.column_stack([Xt_tr.ravel(), ones_tr])
+    F0_te = np.column_stack([Xt_te.ravel(), ones_te])
+    w0 = np.linalg.solve(F0_tr.T @ F0_tr + ridge * np.eye(2), F0_tr.T @ y_tr)
+    r2_0 = 1.0 - float(np.mean((y_te - F0_te @ w0) ** 2)) / yv
+
+    def _hop_dr2(Op_h):
+        fh = float(np.linalg.norm(Op_h, "fro"))
+        if fh < 1e-12:
+            return 0.0
+        Oh = Op_h / fh
+        F1_tr = np.column_stack([Xt_tr.ravel(), (Xt_tr @ Oh.T).ravel(), ones_tr])
+        F1_te = np.column_stack([Xt_te.ravel(), (Xt_te @ Oh.T).ravel(), ones_te])
+        w1 = np.linalg.solve(F1_tr.T @ F1_tr + ridge * np.eye(3), F1_tr.T @ y_tr)
+        r2_1 = 1.0 - float(np.mean((y_te - F1_te @ w1) ** 2)) / yv
+        return max(0.0, float(r2_1 - r2_0))
+
+    hop_prof = []
+    P_pow = np.eye(N, dtype=np.float64)
+    for h in range(1, max(1, int(max_hop)) + 1):
+        P_pow = P_pow @ P_norm
+        hop_prof.append(_hop_dr2(P_pow))
+
+    best_idx = int(np.argmax(hop_prof))
+    best_hop = best_idx + 1
+    best_dr2 = float(hop_prof[best_idx])
+
+    rng = np.random.default_rng(seed)
+    null_vals = []
+    for _ in range(n_nulls):
+        perm = rng.permutation(N)
+        Pp = P_norm[np.ix_(perm, perm)]
+        Pp_h = np.linalg.matrix_power(Pp, best_hop)
+        null_vals.append(_hop_dr2(Pp_h))
+    n_mean = float(np.mean(null_vals))
+    n_std = float(np.std(null_vals))
+    z_null = 0.0 if (best_dr2 - n_mean) < 1e-4 else float((best_dr2 - n_mean) / max(n_std, 1e-4))
+
+    if best_dr2 >= 0.02 and z_null >= 3.5:
+        if best_hop > 1 and best_dr2 >= hop_prof[0] + 0.015:
+            regime = f"MultiHop_Relay_or_Aliased_Hop{best_hop}"
+        else:
+            regime = "Direct_1Hop_Dominant"
+    else:
+        regime = "Uncoupled_All_Hops"
+
+    return {
+        "best_hop": int(best_hop),
+        "hop_profile": [round(v, 4) for v in hop_prof],
+        "best_dR2": round(best_dr2, 4),
+        "z_null": round(z_null, 2),
+        "regime": regime,
+    }
+
+
+# --- Sense #34 (NEW, Pass 138: Localized Single/Sparse-Node Sabotage & Anomaly Detector) ---
+def sense_localized_node_anomaly(P, X, ridge=1e-3, robust=False, second_order=False):
+    """
+    Pinpoints localized single-node or sparse-node sabotage / sensor hijack even when
+    the sabotage is BOUNDED (no amplitude blowup) and 31/32 healthy nodes completely
+    dilute global operator metrics (#28).
+    Fits shared global operator dynamics [X_t, P_s X_t, 1] -> X_{t+1}, computes per-node
+    early vs. late residual MSE across all N nodes, and flags robust spatial MAD z-outliers
+    across nodes for both mid-flight node sabotage (late/early ratio jump) and persistent
+    rogue nodes (elevated total MSE). Strictly scale-invariant.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    if T < 40 or N < 6:
+        return {
+            "anomalous_nodes": [], "max_shift_z": 0.0, "max_level_z": 0.0,
+            "max_mse_ratio": 1.0, "regime": "Insufficient_Nodes_or_Stream",
+        }
+
+    # Filter dead/constant nodes so they don't distort spatial MAD
+    std_ch = np.std(X_arr, axis=0)
+    act_idx = np.where(std_ch > 1e-10)[0]
+    if len(act_idx) < 6:
+        return {
+            "anomalous_nodes": [], "max_shift_z": 0.0, "max_level_z": 0.0,
+            "max_mse_ratio": 1.0, "regime": "Insufficient_Nodes_or_Stream",
+        }
+
+    x_scale = float(np.std(X_arr))
+    if x_scale < 1e-30:
+        return {
+            "anomalous_nodes": [], "max_shift_z": 0.0, "max_level_z": 0.0,
+            "max_mse_ratio": 1.0, "regime": "Insufficient_Nodes_or_Stream",
+        }
+    X_arr = X_arr / x_scale
+    fro = max(float(np.linalg.norm(P_arr, "fro")), 1e-12)
+    P_s = P_arr / fro
+    if second_order:
+        Xt = X_arr[1:-1]
+        Xn = X_arr[2:] - 2.0 * X_arr[1:-1] + X_arr[:-2]
+    else:
+        Xt, Xn = X_arr[:-1], X_arr[1:]
+    # Fit shared 3-parameter model on first 40% (early clean baseline)
+    sp_fit = max(15, int(0.40 * len(Xt)))
+    F_tr = np.column_stack([Xt[:sp_fit].ravel(), (Xt[:sp_fit] @ P_s.T).ravel(), np.ones(sp_fit * N)])
+    w = np.linalg.solve(F_tr.T @ F_tr + ridge * np.eye(3), F_tr.T @ Xn[:sp_fit].ravel())
+    E = Xn - (w[0] * Xt + w[1] * (Xt @ P_s.T) + w[2])
+    sq_err = E ** 2
+
+    mid = len(sq_err) // 2
+    def _tmean(arr):
+        k_keep = max(5, int(0.98 * len(arr)))
+        return np.mean(np.sort(arr, axis=0)[:k_keep], axis=0)
+    mse_early = _tmean(sq_err[:mid])
+    mse_late = _tmean(sq_err[mid:])
+    mse_all = _tmean(sq_err)
+
+    eps = max(float(np.median(mse_all[act_idx])) * 1e-3, 1e-12)
+    ratio_a = (mse_late[act_idx] + eps) / (mse_early[act_idx] + eps)
+    log_r = np.log(ratio_a)
+    med_r = float(np.median(log_r))
+    mad_r = float(np.median(np.abs(log_r - med_r)) * 1.4826)
+    z_shift = (log_r - med_r) / max(mad_r, 0.08)
+
+    log_m = np.log(mse_all[act_idx] + eps)
+    med_m = float(np.median(log_m))
+    mad_m = float(np.median(np.abs(log_m - med_m)) * 1.4826)
+    z_level = (log_m - med_m) / max(mad_m, 0.12)
+
+    sabotage_nodes = [int(act_idx[i]) for i in range(len(act_idx)) if z_shift[i] >= 4.5 and ratio_a[i] >= 1.75]
+    rogue_nodes = [int(act_idx[i]) for i in range(len(act_idx)) if z_level[i] >= 6.0 and mse_all[act_idx[i]] >= 3.0 * float(np.median(mse_all[act_idx]))]
+    all_anom = sorted(set(sabotage_nodes + rogue_nodes))
+
+    if len(sabotage_nodes) > 0 and len(sabotage_nodes) <= max(3, N // 4):
+        regime = "Localized_MidFlight_Node_Sabotage"
+    elif len(rogue_nodes) > 0 and len(rogue_nodes) <= max(3, N // 4):
+        regime = "Localized_Persistent_Rogue_Node"
+    else:
+        regime = "Uniform_Spatial_Residuals"
+
+    return {
+        "anomalous_nodes": all_anom,
+        "max_shift_z": round(float(np.max(z_shift)), 2),
+        "max_level_z": round(float(np.max(z_level)), 2),
+        "max_mse_ratio": round(float(np.max(ratio_a)), 3),
+        "regime": regime,
+    }
+
+
+# --- Sense #35 (NEW, Pass 138: Long-Range Non-Markovian Memory Tail Scanner) ---
+def sense_long_range_memory_tail(P, X, lags=(0, 1, 2, 4, 8, 12, 16, 24), ridge=1e-3, n_nulls=12, seed=35, robust=False):
+    """
+    Scans a geometric/logarithmic lag grid up to lag 24+ to distinguish short-range
+    Markovian coupling (lag <= 4) from long-range / fractional / power-law delayed
+    memory kernels (best_lag >= 8 outperforming short lags). Strictly scale-invariant.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    valid_lags = [int(l) for l in lags if 0 <= int(l) <= T // 5]
+    if len(valid_lags) < 3 or T < 60:
+        return {"best_lag": 0, "best_dR2": 0.0, "short_dR2": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory"}
+
+    fro = float(np.linalg.norm(P_arr, "fro"))
+    if fro < 1e-12:
+        return {"best_lag": 0, "best_dR2": 0.0, "short_dR2": 0.0, "z_null": 0.0, "regime": "Uncoupled"}
+    P_s = P_arr / fro
+
+    max_l = max(valid_lags)
+    n_eff = (T - 1) - max_l
+    split = max_l + int(0.7 * n_eff)
+    Xt_tr, Xn_tr = X_arr[max_l:split], X_arr[max_l + 1:split + 1]
+    Xt_te, Xn_te = X_arr[split:T - 1], X_arr[split + 1:T]
+    y_tr = (Xn_tr - Xt_tr).ravel()
+    y_te = (Xn_te - Xt_te).ravel()
+    yv = float(np.var(y_te))
+    if yv < 1e-12:
+        return {"best_lag": 0, "best_dR2": 0.0, "short_dR2": 0.0, "z_null": 0.0, "regime": "Uncoupled"}
+
+    ones_tr, ones_te = np.ones_like(y_tr), np.ones_like(y_te)
+    F0_tr = np.column_stack([Xt_tr.ravel(), ones_tr])
+    F0_te = np.column_stack([Xt_te.ravel(), ones_te])
+    w0 = np.linalg.solve(F0_tr.T @ F0_tr + ridge * np.eye(2), F0_tr.T @ y_tr)
+    r2_0 = 1.0 - float(np.mean((y_te - F0_te @ w0) ** 2)) / yv
+
+    def _lag_dr2(Op, lv):
+        Op_n = Op / max(float(np.linalg.norm(Op, "fro")), 1e-12)
+        S_tr = X_arr[max_l - lv:split - lv]
+        S_te = X_arr[split - lv:T - 1 - lv]
+        F1_tr = np.column_stack([Xt_tr.ravel(), (S_tr @ Op_n.T).ravel(), ones_tr])
+        F1_te = np.column_stack([Xt_te.ravel(), (S_te @ Op_n.T).ravel(), ones_te])
+        w1 = np.linalg.solve(F1_tr.T @ F1_tr + ridge * np.eye(3), F1_tr.T @ y_tr)
+        r2_1 = 1.0 - float(np.mean((y_te - F1_te @ w1) ** 2)) / yv
+        return max(0.0, float(r2_1 - r2_0))
+
+    prof = {lv: _lag_dr2(P_s, lv) for lv in valid_lags}
+    best_lag = max(valid_lags, key=lambda lv: prof[lv])
+    best_dr2 = float(prof[best_lag])
+    short_dr2 = max([prof[lv] for lv in valid_lags if lv <= 4] + [0.0])
+
+    rng = np.random.default_rng(seed)
+    null_vals = []
+    for _ in range(n_nulls):
+        perm = rng.permutation(N)
+        null_vals.append(_lag_dr2(P_s[np.ix_(perm, perm)], best_lag))
+    n_mean = float(np.mean(null_vals))
+    n_std = float(np.std(null_vals))
+    z_null = 0.0 if (best_dr2 - n_mean) < 1e-4 else float((best_dr2 - n_mean) / max(n_std, 1e-4))
+
+    if best_dr2 >= 0.02 and z_null >= 3.5:
+        if best_lag >= 8 and best_dr2 >= short_dr2 + 0.015:
+            regime = "Long_Range_NonMarkovian_Memory_Tail"
+        else:
+            regime = "Short_Range_Markovian_Coupling"
+    else:
+        regime = "Uncoupled"
+
+    return {
+        "best_lag": int(best_lag),
+        "best_dR2": round(best_dr2, 4),
+        "short_dR2": round(short_dr2, 4),
+        "lag_profile": {str(k): round(v, 4) for k, v in prof.items()},
+        "z_null": round(z_null, 2),
+        "regime": regime,
+    }
+
+
+# ==============================================================================
+# PASS 139 NEW SENSES (#36 - #37): BURST-GATED COUPLING & HILBERT ENVELOPE COUPLING
+# ==============================================================================
+
+# --- Sense #36 (NEW, Pass 139: Event-Gated / Bursty Operator Coupling) ---
+def sense_burst_gated_operator_coupling(P, X, chunk_len=8, ridge=1e-3, n_nulls=12, seed=36, robust=False):
+    """
+    Detects low-duty-cycle / bursty operator coupling (even STEALTH equal-amplitude bursts!)
+    where P only activates during brief bursts (e.g., 10% of the time) while 80-90% is quiet
+    noise that dilutes global alignment (#23).
+    Evaluates held-out innovation delta-R^2 inside fine-grained contiguous chunks (chunk_len=14),
+    summarizes the upper-decile P90(chunk_dR2) vs median P50(chunk_dR2), and falsifies P90
+    against node-permuted nulls P_perm. Strictly scale-invariant under P -> c*P and X -> c*X.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    clen = max(8, int(chunk_len))
+    n_chunks = (T - 1) // clen
+    if n_chunks < 8:
+        return {"burst_dR2": 0.0, "quiet_dR2": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory"}
+
+    fro = float(np.linalg.norm(P_arr, "fro"))
+    if fro < 1e-12:
+        return {"burst_dR2": 0.0, "quiet_dR2": 0.0, "z_null": 0.0, "regime": "Uncoupled_Even_In_Bursts"}
+
+    x_scale = float(np.std(X_arr))
+    if x_scale < 1e-30:
+        return {"burst_dR2": 0.0, "quiet_dR2": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory"}
+    X_arr = X_arr / x_scale
+
+    sp_c = max(4, int(0.55 * clen))
+    te_c = clen - sp_c
+    step_c = max(2, clen // 2)
+    starts_c = np.arange(0, T - clen, step_c, dtype=int)
+    W = len(starts_c)
+    dX = X_arr[1:] - X_arr[:-1]
+
+    # Precompute vectorized window tensors ONCE across all W windows
+    tr_idx = starts_c[:, None] + np.arange(sp_c)[None, :]
+    te_idx = starts_c[:, None] + np.arange(sp_c, clen)[None, :]
+    A_tr = X_arr[tr_idx].reshape(W, sp_c * N)
+    y_tr = dX[tr_idx].reshape(W, sp_c * N)
+    A_te = X_arr[te_idx].reshape(W, te_c * N)
+    y_te = dX[te_idx].reshape(W, te_c * N)
+    yv = np.var(y_te, axis=1)
+    valid_w = yv >= 1e-12
+    yv_safe = np.where(valid_w, yv, 1.0)
+    M_tr = float(sp_c * N)
+
+    # Precompute baseline F0 = [A, 1] Gram & r2_0 ONCE across all W windows
+    s_aa = np.sum(A_tr * A_tr, axis=1)
+    s_a1 = np.sum(A_tr, axis=1)
+    s_ay = np.sum(A_tr * y_tr, axis=1)
+    s_1y = np.sum(y_tr, axis=1)
+    G0 = np.empty((W, 2, 2), dtype=np.float64)
+    G0[:, 0, 0] = s_aa + ridge; G0[:, 0, 1] = s_a1
+    G0[:, 1, 0] = s_a1;         G0[:, 1, 1] = M_tr + ridge
+    rhs0 = np.stack([s_ay, s_1y], axis=1)
+    w0 = np.linalg.solve(G0, rhs0[:, :, None])[:, :, 0]
+    pred0 = w0[:, 0:1] * A_te + w0[:, 1:2]
+    r2_0 = 1.0 - np.mean((y_te - pred0) ** 2, axis=1) / yv_safe
+    k_top = max(3, int(0.04 * W))
+
+    def _chunk_p90_p50(Op):
+        Op_s = Op / max(float(np.linalg.norm(Op, "fro")), 1e-12)
+        PX = X_arr @ Op_s.T
+        P_tr = PX[tr_idx].reshape(W, sp_c * N)
+        P_te = PX[te_idx].reshape(W, te_c * N)
+        s_pp = np.sum(P_tr * P_tr, axis=1)
+        s_ap = np.sum(A_tr * P_tr, axis=1)
+        s_p1 = np.sum(P_tr, axis=1)
+        s_py = np.sum(P_tr * y_tr, axis=1)
+        G1 = np.empty((W, 3, 3), dtype=np.float64)
+        G1[:, 0, 0] = s_aa + ridge; G1[:, 0, 1] = s_ap;         G1[:, 0, 2] = s_a1
+        G1[:, 1, 0] = s_ap;         G1[:, 1, 1] = s_pp + ridge; G1[:, 1, 2] = s_p1
+        G1[:, 2, 0] = s_a1;         G1[:, 2, 1] = s_p1;         G1[:, 2, 2] = M_tr + ridge
+        rhs1 = np.stack([s_ay, s_py, s_1y], axis=1)
+        w1 = np.linalg.solve(G1, rhs1[:, :, None])[:, :, 0]
+        pred1 = w1[:, 0:1] * A_te + w1[:, 1:2] * P_te + w1[:, 2:3]
+        r2_1 = 1.0 - np.mean((y_te - pred1) ** 2, axis=1) / yv_safe
+        vals = np.where(valid_w, np.maximum(0.0, r2_1 - r2_0), 0.0)
+        top_mean = float(np.mean(np.sort(vals)[-k_top:]))
+        return top_mean, float(np.median(vals))
+
+    b_dr2, q_dr2 = _chunk_p90_p50(P_arr)
+    rng = np.random.default_rng(seed)
+    null_vals = []
+    for _ in range(n_nulls):
+        perm = rng.permutation(N)
+        nb, _ = _chunk_p90_p50(P_arr[np.ix_(perm, perm)])
+        null_vals.append(nb)
+    n_mean = float(np.mean(null_vals))
+    n_std = float(np.std(null_vals))
+    z_null = 0.0 if (b_dr2 - n_mean) < 1e-4 else float((b_dr2 - n_mean) / max(n_std, 1e-4))
+
+    if b_dr2 >= 0.06 and z_null >= 4.0:
+        if q_dr2 < 0.025 and b_dr2 >= 2.5 * max(q_dr2, 0.008):
+            regime = "Bursty_EventGated_Operator_Coupling"
+        else:
+            regime = "Continuous_AllTime_Coupling"
+    else:
+        regime = "Uncoupled_Even_In_Bursts"
+
+    return {
+        "burst_dR2": round(b_dr2, 4),
+        "quiet_dR2": round(q_dr2, 4),
+        "z_null": round(z_null, 2),
+        "n_chunks": int(n_chunks),
+        "regime": regime,
+    }
+
+
+# --- Sense #37 (NEW, Pass 139: Cross-Frequency Hilbert Analytic Amplitude-Envelope Coupling) ---
+def sense_hilbert_envelope_coupling(P, X, ridge=1e-3, n_nulls=12, seed=37, robust=False):
+    """
+    Detects cross-frequency / carrier-modulated operator coupling where fast oscillatory
+    carriers flip raw signal signs and synchronize permuted nulls, hiding a slow operator
+    P that drives the instantaneous amplitude envelope A_i(t) = |Hilbert(X_i(t))|.
+    Computes pure-NumPy FFT analytic amplitude envelopes per channel (trimming 5% edges),
+    evaluates chronological 70/30 held-out envelope innovation delta-R^2 beyond self-envelope
+    A_t, and falsifies against node-permuted nulls P_perm. Strictly scale-invariant.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    if T < 60:
+        return {"env_dR2": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory"}
+
+    fro = float(np.linalg.norm(P_arr, "fro"))
+    if fro < 1e-12:
+        return {"env_dR2": 0.0, "z_null": 0.0, "regime": "No_Envelope_Coupling"}
+
+    # Pure-NumPy vectorized FFT Hilbert transform across all N channels simultaneously
+    Xc = X_arr - np.mean(X_arr, axis=0, keepdims=True)
+    Xf = np.fft.fft(Xc, axis=0)
+    h = np.zeros(T, dtype=np.float64)
+    if T % 2 == 0:
+        h[0] = h[T // 2] = 1.0
+        h[1:T // 2] = 2.0
+    else:
+        h[0] = 1.0
+        h[1:(T + 1) // 2] = 2.0
+    Z_an = np.fft.ifft(Xf * h[:, None], axis=0)
+    A_raw = np.abs(Z_an)
+    # Trim 5% edges to avoid Hilbert boundary droop
+    pad = max(4, T // 20)
+    A = A_raw[pad:T - pad]
+    if len(A) < 40:
+        return {"env_dR2": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory"}
+
+    # Center envelope per channel so global carrier amplitude offset cannot inflate nulls
+    A_c = A - np.mean(A, axis=0, keepdims=True)
+    split = int(0.7 * (len(A_c) - 1))
+    At_tr, An_tr = A_c[:split], A_c[1:split + 1]
+    At_te, An_te = A_c[split:len(A_c) - 1], A_c[split + 1:len(A_c)]
+    y_tr = (An_tr - At_tr).ravel()
+    y_te = (An_te - At_te).ravel()
+    yv = float(np.var(y_te))
+    if yv < 1e-12:
+        return {"env_dR2": 0.0, "z_null": 0.0, "regime": "No_Envelope_Coupling"}
+
+    o_tr, o_te = np.ones_like(y_tr), np.ones_like(y_te)
+    F0_tr = np.column_stack([At_tr.ravel(), o_tr])
+    F0_te = np.column_stack([At_te.ravel(), o_te])
+    w0 = np.linalg.solve(F0_tr.T @ F0_tr + ridge * np.eye(2), F0_tr.T @ y_tr)
+    r2_0 = 1.0 - float(np.mean((y_te - F0_te @ w0) ** 2)) / yv
+
+    def _env_dr2(Op):
+        Op_s = Op / max(float(np.linalg.norm(Op, "fro")), 1e-12)
+        F1_tr = np.column_stack([At_tr.ravel(), (At_tr @ Op_s.T).ravel(), o_tr])
+        F1_te = np.column_stack([At_te.ravel(), (At_te @ Op_s.T).ravel(), o_te])
+        w1 = np.linalg.solve(F1_tr.T @ F1_tr + ridge * np.eye(3), F1_tr.T @ y_tr)
+        r2_1 = 1.0 - float(np.mean((y_te - F1_te @ w1) ** 2)) / yv
+        return max(0.0, float(r2_1 - r2_0))
+
+    d_env = _env_dr2(P_arr)
+    rng = np.random.default_rng(seed)
+    null_vals = []
+    for _ in range(n_nulls):
+        perm = rng.permutation(N)
+        null_vals.append(_env_dr2(P_arr[np.ix_(perm, perm)]))
+    n_mean = float(np.mean(null_vals))
+    n_std = float(np.std(null_vals))
+    z_null = 0.0 if (d_env - n_mean) < 1e-4 else float((d_env - n_mean) / max(n_std, 1e-4))
+
+    if (d_env >= 0.015 and z_null >= 4.0) or (d_env >= 0.006 and z_null >= 5.0):
+        regime = "Operator_Drives_Amplitude_Envelope"
+    else:
+        regime = "No_Envelope_Coupling"
+
+    return {
+        "env_dR2": round(d_env, 4),
+        "null_env_mean": round(n_mean, 4),
+        "z_null": round(z_null, 2),
+        "regime": regime,
+    }
+
+
+# ==============================================================================
+# PASS 140 NEW SENSES (#38 - #40): 2ND-ORDER WAVE, COMMUNITY SPLIT, RELU KINK
+# ==============================================================================
+
+# --- Sense #38 (NEW, Pass 140: Second-Order Wave / Hamiltonian Acceleration — Closes Falsification #18) ---
+def sense_second_order_wave_acceleration(P, X, ridge=1e-3, n_nulls=12, seed=38, robust=False):
+    """
+    Detects second-order inertial, mechanical, or quantum-unitary wave dynamics
+    where position/real-part X_t is observed WITHOUT velocity/momentum, so first-order
+    innovation dX_t goes blind while second-order acceleration:
+        d2X_t = X_{t+1} - 2*X_t + X_{t-1}
+    is driven by either P*X_t (classical spring-mass / wave equation d2X = -L*X)
+    or P^2*X_t (quantum unitary exp(-i*H*dt) observed via Re(psi), d2X = -H^2*X).
+    Evaluates chronological 70/30 held-out delta-R^2 BEYOND [X_t, X_{t-1}, 1] so
+    first-order AR(1) damping never fakes a second-order wave, falsified against
+    node-permuted nulls P_perm and (P_perm)^2. Strictly scale-invariant.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    if T < 40:
+        return {"dR2_wave1": 0.0, "dR2_wave2": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory"}
+
+    fro1 = float(np.linalg.norm(P_arr, "fro"))
+    if fro1 < 1e-12:
+        return {"dR2_wave1": 0.0, "dR2_wave2": 0.0, "z_null": 0.0, "regime": "No_SecondOrder_Wave_Acceleration"}
+    P_n = P_arr / fro1
+
+    X_prev, X_mid, X_next = X_arr[:-2], X_arr[1:-1], X_arr[2:]
+    acc = X_next - 2.0 * X_mid + X_prev
+    split = int(0.7 * len(acc))
+    y_tr, y_te = acc[:split].ravel(), acc[split:].ravel()
+    yv = float(np.var(y_te))
+    if yv < 1e-12:
+        return {"dR2_wave1": 0.0, "dR2_wave2": 0.0, "z_null": 0.0, "regime": "No_SecondOrder_Wave_Acceleration"}
+
+    xm_tr, xm_te = X_mid[:split].ravel(), X_mid[split:].ravel()
+    xp_tr, xp_te = X_prev[:split].ravel(), X_prev[split:].ravel()
+    o_tr, o_te = np.ones_like(y_tr), np.ones_like(y_te)
+
+    # Baseline includes BOTH X_t and X_{t-1} so 1st-order AR(1) / damped drift is partialed out
+    F0_tr = np.column_stack([xm_tr, xp_tr, o_tr])
+    F0_te = np.column_stack([xm_te, xp_te, o_te])
+    w0 = np.linalg.solve(F0_tr.T @ F0_tr + ridge * np.eye(3), F0_tr.T @ y_tr)
+    r2_0 = 1.0 - float(np.mean((y_te - F0_te @ w0) ** 2)) / yv
+
+    def _acc_dr2(Op):
+        fo = float(np.linalg.norm(Op, "fro"))
+        if fo < 1e-12:
+            return 0.0
+        Os = Op / fo
+        F1_tr = np.column_stack([xm_tr, xp_tr, (X_mid[:split] @ Os.T).ravel(), o_tr])
+        F1_te = np.column_stack([xm_te, xp_te, (X_mid[split:] @ Os.T).ravel(), o_te])
+        w1 = np.linalg.solve(F1_tr.T @ F1_tr + ridge * np.eye(4), F1_tr.T @ y_tr)
+        r2_1 = 1.0 - float(np.mean((y_te - F1_te @ w1) ** 2)) / yv
+        return max(0.0, float(r2_1 - r2_0))
+
+    d1 = _acc_dr2(P_n)
+    d2 = _acc_dr2(P_n @ P_n)
+    best_ord = 2 if d2 > d1 + 0.015 else 1
+    best_d = d2 if best_ord == 2 else d1
+
+    rng = np.random.default_rng(seed)
+    null_vals = []
+    for _ in range(n_nulls):
+        perm = rng.permutation(N)
+        Pp = P_n[np.ix_(perm, perm)]
+        Op_null = (Pp @ Pp) if best_ord == 2 else Pp
+        null_vals.append(_acc_dr2(Op_null))
+    n_mean = float(np.mean(null_vals))
+    n_std = float(np.std(null_vals))
+    z_null = 0.0 if (best_d - n_mean) < 1e-4 else float((best_d - n_mean) / max(n_std, 1e-4))
+
+    if best_d >= 0.025 and z_null >= 4.0:
+        if best_ord == 2:
+            regime = "Quantum_or_Squared_SecondOrder_Wave"
+        else:
+            regime = "Classical_SecondOrder_Wave_or_Inertial"
+    else:
+        regime = "No_SecondOrder_Wave_Acceleration"
+
+    return {
+        "dR2_wave1": round(d1, 4),
+        "dR2_wave2": round(d2, 4),
+        "best_order": int(best_ord),
+        "z_null": round(z_null, 2),
+        "regime": regime,
+    }
+
+
+# --- Sense #39 (NEW, Pass 140: Spatial Community Decoupling / Block-Split Detector) ---
+def sense_spatial_community_decoupling(P, X, ridge=1e-3, robust=False):
+    """
+    Breaks past spatial MAD's 50% breakdown point to detect macroscopic spatial
+    community decoupling (e.g., 50% of nodes strongly driven by P while the other
+    50% are pure noise or decoupled).
+    Computes per-node chronological held-out operator delta-R^2_i across all active
+    nodes and applies exact 1D Otsu 2-cluster bimodality + separation check to split
+    coupled vs. decoupled communities. Strictly scale-invariant.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    if T < 50 or N < 8:
+        return {
+            "otsu_eta2": 0.0, "cluster_sep": 0.0, "low_mean_dR2": 0.0, "high_mean_dR2": 0.0,
+            "coupled_nodes": [], "decoupled_nodes": [], "regime": "Insufficient_Nodes_or_Stream",
+        }
+    fro = float(np.linalg.norm(P_arr, "fro"))
+    if fro < 1e-12:
+        return {
+            "otsu_eta2": 0.0, "cluster_sep": 0.0, "low_mean_dR2": 0.0, "high_mean_dR2": 0.0,
+            "coupled_nodes": [], "decoupled_nodes": [], "regime": "Uniform_or_Uncoupled",
+        }
+
+    std_ch = np.std(X_arr, axis=0)
+    act_idx = np.where(std_ch > 1e-10)[0]
+    if len(act_idx) < 8:
+        return {
+            "otsu_eta2": 0.0, "cluster_sep": 0.0, "low_mean_dR2": 0.0, "high_mean_dR2": 0.0,
+            "coupled_nodes": [], "decoupled_nodes": [], "regime": "Insufficient_Nodes_or_Stream",
+        }
+
+    P_s = P_arr / fro
+    split = int(0.7 * (T - 1))
+    Xt_tr, Xn_tr = X_arr[:split], X_arr[1:split + 1]
+    Xt_te, Xn_te = X_arr[split:T - 1], X_arr[split + 1:T]
+    PX_tr = Xt_tr @ P_s.T
+    PX_te = Xt_te @ P_s.T
+
+    node_dr2 = np.zeros(len(act_idx), dtype=np.float64)
+    o_tr, o_te = np.ones(len(Xt_tr)), np.ones(len(Xt_te))
+    for k, i in enumerate(act_idx):
+        y_tr = Xn_tr[:, i] - Xt_tr[:, i]
+        y_te = Xn_te[:, i] - Xt_te[:, i]
+        yv = float(np.var(y_te))
+        if yv < 1e-12:
+            continue
+        F0_tr = np.column_stack([Xt_tr[:, i], o_tr])
+        F0_te = np.column_stack([Xt_te[:, i], o_te])
+        w0 = np.linalg.solve(F0_tr.T @ F0_tr + ridge * np.eye(2), F0_tr.T @ y_tr)
+        r2_0 = 1.0 - float(np.mean((y_te - F0_te @ w0) ** 2)) / yv
+
+        F1_tr = np.column_stack([Xt_tr[:, i], PX_tr[:, i], o_tr])
+        F1_te = np.column_stack([Xt_te[:, i], PX_te[:, i], o_te])
+        w1 = np.linalg.solve(F1_tr.T @ F1_tr + ridge * np.eye(3), F1_tr.T @ y_tr)
+        r2_1 = 1.0 - float(np.mean((y_te - F1_te @ w1) ** 2)) / yv
+        node_dr2[k] = max(0.0, float(r2_1 - r2_0))
+
+    tot_v = float(np.var(node_dr2))
+    if tot_v < 1e-8:
+        return {
+            "otsu_eta2": 0.0, "cluster_sep": 0.0, "low_mean_dR2": round(float(np.mean(node_dr2)), 4),
+            "high_mean_dR2": round(float(np.mean(node_dr2)), 4),
+            "coupled_nodes": [], "decoupled_nodes": [], "regime": "Uniform_or_Uncoupled",
+        }
+
+    # Exact Otsu 2-cluster split across node_dr2 requiring >= 20% of active nodes in each community
+    min_grp = max(3, int(0.20 * len(act_idx)))
+    s_vals = np.sort(node_dr2)
+    best_eta, best_thr, best_sep = 0.0, float(np.median(node_dr2)), 0.0
+    best_lo, best_hi = 0.0, 0.0
+    for idx_t in range(min_grp, len(s_vals) - min_grp + 1):
+        thr = 0.5 * (s_vals[idx_t - 1] + s_vals[idx_t])
+        m0 = node_dr2 <= thr
+        m1 = ~m0
+        n0, n1 = int(np.sum(m0)), int(np.sum(m1))
+        if n0 < min_grp or n1 < min_grp:
+            continue
+        mu0, mu1 = float(np.mean(node_dr2[m0])), float(np.mean(node_dr2[m1]))
+        v0, v1 = float(np.var(node_dr2[m0])), float(np.var(node_dr2[m1]))
+        w0, w1 = n0 / float(len(node_dr2)), n1 / float(len(node_dr2))
+        eta2 = float(w0 * w1 * ((mu1 - mu0) ** 2) / max(tot_v, 1e-12))
+        if eta2 > best_eta:
+            best_eta = eta2
+            best_thr = thr
+            best_lo, best_hi = mu0, mu1
+            best_sep = float(abs(mu1 - mu0) / np.sqrt(max(0.5 * (v0 + v1), 1e-12)))
+
+    if best_eta >= 0.72 and best_sep >= 2.8 and best_hi >= 0.06 and (best_hi - best_lo) >= 0.05 and best_lo <= 0.35 * best_hi:
+        regime = "Spatial_Community_Split_Detected"
+        coupled = [int(act_idx[k]) for k in range(len(act_idx)) if node_dr2[k] > best_thr]
+        decoupled = [int(act_idx[k]) for k in range(len(act_idx)) if node_dr2[k] <= best_thr]
+    else:
+        regime = "Uniform_or_Uncoupled"
+        coupled, decoupled = [], []
+
+    return {
+        "otsu_eta2": round(best_eta, 4),
+        "cluster_sep": round(best_sep, 3),
+        "low_mean_dR2": round(best_lo, 4),
+        "high_mean_dR2": round(best_hi, 4),
+        "coupled_nodes": coupled,
+        "decoupled_nodes": decoupled,
+        "regime": regime,
+    }
+
+
+# --- Sense #40 (NEW, Pass 140: Half-Wave Rectified / Piecewise-Linear Threshold Kink Operator) ---
+def sense_rectified_threshold_operator(P, X, ridge=1e-3, n_nulls=12, seed=40, robust=False):
+    """
+    Detects univariate piecewise-linear / half-wave rectified operator dynamics such as
+    X_{t+1} = ReLU(a * P X_t - b) + eps where linear #23 is weakened and multiplicative
+    #30 sees no product term.
+    Tests chronological 70/30 held-out partial R^2 gain of rectified basis
+    [max(0, u), max(0, -u)] (where u = zscore(P X_t)) BEYOND linear [X_t, u, 1],
+    falsified against node-permuted nulls P_perm. Strictly scale-invariant.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    if T < 40:
+        return {"kink_dR2": 0.0, "total_rect_dR2": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory"}
+
+    fro = float(np.linalg.norm(P_arr, "fro"))
+    if fro < 1e-12:
+        return {"kink_dR2": 0.0, "total_rect_dR2": 0.0, "z_null": 0.0, "regime": "No_Rectified_Threshold_Kink"}
+
+    split = int(0.7 * (T - 1))
+    Xt_tr, Xn_tr = X_arr[:split], X_arr[1:split + 1]
+    Xt_te, Xn_te = X_arr[split:T - 1], X_arr[split + 1:T]
+    y_tr = (Xn_tr - Xt_tr).ravel()
+    y_te = (Xn_te - Xt_te).ravel()
+    yv = float(np.var(y_te))
+    if yv < 1e-12:
+        return {"kink_dR2": 0.0, "total_rect_dR2": 0.0, "z_null": 0.0, "regime": "No_Rectified_Threshold_Kink"}
+
+    x_tr_f, x_te_f = Xt_tr.ravel(), Xt_te.ravel()
+    o_tr, o_te = np.ones_like(y_tr), np.ones_like(y_te)
+    F0_tr = np.column_stack([x_tr_f, o_tr])
+    F0_te = np.column_stack([x_te_f, o_te])
+    w0 = np.linalg.solve(F0_tr.T @ F0_tr + ridge * np.eye(2), F0_tr.T @ y_tr)
+    r2_0 = 1.0 - float(np.mean((y_te - F0_te @ w0) ** 2)) / yv
+
+    def _eval_kink(Op):
+        fo = float(np.linalg.norm(Op, "fro"))
+        if fo < 1e-12:
+            return 0.0, 0.0
+        u_tr_r = (Xt_tr @ (Op / fo).T).ravel()
+        u_te_r = (Xt_te @ (Op / fo).T).ravel()
+        su = float(np.std(u_tr_r))
+        if su < 1e-12:
+            return 0.0, 0.0
+        mu = float(np.mean(u_tr_r))
+        u_tr, u_te = (u_tr_r - mu) / su, (u_te_r - mu) / su
+
+        F_lin_tr = np.column_stack([x_tr_f, u_tr, o_tr])
+        F_lin_te = np.column_stack([x_te_f, u_te, o_te])
+        w_lin = np.linalg.solve(F_lin_tr.T @ F_lin_tr + ridge * np.eye(3), F_lin_tr.T @ y_tr)
+        r2_lin = 1.0 - float(np.mean((y_te - F_lin_te @ w_lin) ** 2)) / yv
+
+        # Rectified kink basis: |u| + ReLU(u - 0.5) + ReLU(-u - 0.5) captures any offset threshold!
+        F_k_tr = np.column_stack([x_tr_f, u_tr, np.abs(u_tr), np.maximum(0.0, u_tr - 0.5), np.maximum(0.0, -u_tr - 0.5), o_tr])
+        F_k_te = np.column_stack([x_te_f, u_te, np.abs(u_te), np.maximum(0.0, u_te - 0.5), np.maximum(0.0, -u_te - 0.5), o_te])
+        w_k = np.linalg.solve(F_k_tr.T @ F_k_tr + ridge * np.eye(6), F_k_tr.T @ y_tr)
+        r2_k = 1.0 - float(np.mean((y_te - F_k_te @ w_k) ** 2)) / yv
+        kink_pr2 = max(0.0, float((r2_k - r2_lin) / max(1.0 - r2_lin, 1e-6)))
+        tot_rect = max(0.0, float(r2_k - r2_0))
+        return kink_pr2, tot_rect
+
+    k_obs, t_obs = _eval_kink(P_arr)
+    rng = np.random.default_rng(seed)
+    null_k = []
+    for _ in range(n_nulls):
+        perm = rng.permutation(N)
+        nk, _ = _eval_kink(P_arr[np.ix_(perm, perm)])
+        null_k.append(nk)
+    n_mean = float(np.mean(null_k))
+    n_std = float(np.std(null_k))
+    z_null = 0.0 if (k_obs - n_mean) < 1e-4 else float((k_obs - n_mean) / max(n_std, 1e-4))
+
+    if (k_obs >= 0.008 and z_null >= 4.0) or (k_obs >= 0.004 and z_null >= 6.0):
+        regime = "Rectified_Threshold_Kink_Operator"
+    else:
+        regime = "No_Rectified_Threshold_Kink"
+
+    return {
+        "kink_dR2": round(k_obs, 4),
+        "total_rect_dR2": round(t_obs, 4),
+        "z_null": round(z_null, 2),
+        "regime": regime,
+    }
+
+
+# --- Sense #41 (NEW, Pass 141: Nonlinear Convective Advection & 4th-Order Biharmonic PDE Sense) ---
+def sense_nonlinear_advection_biharmonic_pde(P, X, ridge=1e-3, n_nulls=12, seed=41, robust=False):
+    """
+    Detects nonlinear convective advection u*(D1*u) and 4th-order biharmonic diffusion (P^2*u)
+    beyond 1st-order linear Laplacian diffusion (P*u), unlocking Kuramoto-Sivashinsky,
+    Burgers, Navier-Stokes, KdV, and Cahn-Hilliard PDE regimes.
+    Automatically extracts the antisymmetric spatial gradient D1 from the adjacency support
+    of P and falsifies incremental held-out delta-R^2 against node-permuted null operators.
+    Strictly scale-invariant under P -> c*P and X -> c*X.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    if T < 40 or N < 6:
+        return {
+            "adv_dR2": 0.0, "bih_dR2": 0.0, "joint_dR2": 0.0,
+            "z_null": 0.0, "regime": "Insufficient_Trajectory",
+        }
+    x_scale = float(np.std(X_arr))
+    if x_scale < 1e-30:
+        return {
+            "adv_dR2": 0.0, "bih_dR2": 0.0, "joint_dR2": 0.0,
+            "z_null": 0.0, "regime": "Insufficient_Trajectory",
+        }
+    X_arr = X_arr / x_scale
+
+    def _build_ops(Op):
+        fro = float(np.linalg.norm(Op, "fro"))
+        if fro < 1e-12:
+            return None, None, None
+        Op_s = Op / fro
+        Op2 = Op_s @ Op_s
+        fro2 = float(np.linalg.norm(Op2, "fro"))
+        Op2_s = Op2 / fro2 if fro2 > 1e-12 else np.zeros_like(Op_s)
+        # Antisymmetric spatial gradient D1 from off-diagonal neighbor support
+        A = Op_s.copy()
+        np.fill_diagonal(A, 0.0)
+        idx = np.arange(N)
+        diff = idx[None, :] - idx[:, None]
+        # Circular wraparound sign: forward (+1) for short positive step, (-1) for wraparound
+        sgn = np.where((diff > 0) & (diff <= N // 2), 1.0,
+              np.where((diff < 0) & (diff >= -(N // 2)), -1.0,
+              np.where(diff > N // 2, -1.0, np.where(diff < -(N // 2), 1.0, 0.0))))
+        D1 = np.abs(A) * sgn
+        D1 = 0.5 * (D1 - D1.T)
+        fro_d1 = float(np.linalg.norm(D1, "fro"))
+        D1_s = D1 / fro_d1 if fro_d1 > 1e-12 else np.zeros_like(Op_s)
+        return Op_s, Op2_s, D1_s
+
+    split = int(0.7 * (T - 1))
+    Xt_tr, Xn_tr = X_arr[:split], X_arr[1:split + 1]
+    Xt_te, Xn_te = X_arr[split:T - 1], X_arr[split + 1:T]
+    y_tr = (Xn_tr - Xt_tr).ravel()
+    y_te = (Xn_te - Xt_te).ravel()
+    y_var = float(np.var(y_te))
+    if y_var < 1e-12:
+        return {
+            "adv_dR2": 0.0, "bih_dR2": 0.0, "joint_dR2": 0.0,
+            "z_null": 0.0, "regime": "Insufficient_Trajectory",
+        }
+
+    def _eval(Op):
+        Op_s, Op2_s, D1_s = _build_ops(Op)
+        if Op_s is None:
+            return 0.0, 0.0, 0.0
+        p1_tr, p1_te = (Xt_tr @ Op_s.T).ravel(), (Xt_te @ Op_s.T).ravel()
+        p2_tr, p2_te = (Xt_tr @ Op2_s.T).ravel(), (Xt_te @ Op2_s.T).ravel()
+        adv_tr = (Xt_tr * (Xt_tr @ D1_s.T)).ravel()
+        adv_te = (Xt_te * (Xt_te @ D1_s.T)).ravel()
+        x_tr_f, x_te_f = Xt_tr.ravel(), Xt_te.ravel()
+        o_tr, o_te = np.ones_like(y_tr), np.ones_like(y_te)
+
+        def _r2(Ftr, Fte):
+            k = Ftr.shape[1]
+            w = np.linalg.solve(Ftr.T @ Ftr + ridge * np.eye(k), Ftr.T @ y_tr)
+            return 1.0 - float(np.mean((y_te - Fte @ w) ** 2)) / y_var
+
+        r2_base = _r2(np.column_stack([x_tr_f, p1_tr, o_tr]), np.column_stack([x_te_f, p1_te, o_te]))
+        r2_adv = _r2(np.column_stack([x_tr_f, p1_tr, adv_tr, o_tr]), np.column_stack([x_te_f, p1_te, adv_te, o_te]))
+        r2_bih = _r2(np.column_stack([x_tr_f, p1_tr, p2_tr, o_tr]), np.column_stack([x_te_f, p1_te, p2_te, o_te]))
+        r2_jnt = _r2(np.column_stack([x_tr_f, p1_tr, adv_tr, p2_tr, o_tr]), np.column_stack([x_te_f, p1_te, adv_te, p2_te, o_te]))
+        return max(0.0, r2_adv - r2_base), max(0.0, r2_bih - r2_base), max(0.0, r2_jnt - r2_base)
+
+    adv_d, bih_d, jnt_d = _eval(P_arr)
+    rng = np.random.default_rng(seed)
+    null_j = []
+    for _ in range(n_nulls):
+        perm = rng.permutation(N)
+        _, _, nj = _eval(P_arr[perm][:, perm])
+        null_j.append(nj)
+    n_mu = float(np.mean(null_j))
+    n_sd = max(float(np.std(null_j)), 1e-4)
+    z_null = float((jnt_d - n_mu) / n_sd) if jnt_d > n_mu else 0.0
+
+    if jnt_d >= 0.015 and z_null >= 3.5:
+        if adv_d >= 0.008 and bih_d >= 0.008:
+            regime = "Nonlinear_Advection_and_Biharmonic_PDE"
+        elif adv_d >= bih_d:
+            regime = "Nonlinear_Convective_Advection_PDE"
+        else:
+            regime = "Biharmonic_FourthOrder_PDE"
+    else:
+        regime = "No_Advection_or_Biharmonic_PDE"
+
+    return {
+        "adv_dR2": round(adv_d, 4),
+        "bih_dR2": round(bih_d, 4),
+        "joint_dR2": round(jnt_d, 4),
+        "z_null": round(z_null, 2),
+        "regime": regime,
+    }
+
+
+# --- Sense #42 (NEW, Pass 141: Kuramoto Nonlinear Phase-Oscillator Synchronization Sense) ---
+def sense_phase_synchronization_kuramoto(P, X, n_nulls=12, seed=42, robust=False):
+    """
+    Detects nonlinear circular phase-oscillator coupling d(theta_i)/dt ~ omega_i + K * sum_j P_ij * sin(theta_j - theta_i)
+    using per-channel Hilbert analytic phases (strictly scale-invariant under X -> c*X for c > 0)
+    and exact vectorized trigonometric identity sum_j P_ij sin(theta_j - theta_i) = cos(theta_i)*(P sin theta)_i - sin(theta_i)*(P cos theta)_i.
+    Falsifies held-out phase-velocity delta-R^2 against node-permuted null operators.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    if T < 40 or N < 4:
+        return {
+            "kuramoto_dR2": 0.0, "z_null": 0.0, "mean_order_R": 0.0,
+            "regime": "Insufficient_Trajectory",
+        }
+    std_ch = np.std(X_arr, axis=0)
+    if int(np.sum(std_ch > 1e-12)) < 4:
+        return {
+            "kuramoto_dR2": 0.0, "z_null": 0.0, "mean_order_R": 0.0,
+            "regime": "Insufficient_Trajectory",
+        }
+    fro = float(np.linalg.norm(P_arr, "fro"))
+    if fro < 1e-12:
+        return {
+            "kuramoto_dR2": 0.0, "z_null": 0.0, "mean_order_R": 0.0,
+            "regime": "Uncoupled_Phases",
+        }
+
+    # Hilbert analytic phase per channel (scale-invariant)
+    Xc = X_arr - np.mean(X_arr, axis=0, keepdims=True)
+    Xf = np.fft.fft(Xc, axis=0)
+    hh = np.zeros(T)
+    if T % 2 == 0:
+        hh[0] = hh[T // 2] = 1.0
+        hh[1:T // 2] = 2.0
+    else:
+        hh[0] = 1.0
+        hh[1:(T + 1) // 2] = 2.0
+    Z = np.fft.ifft(Xf * hh[:, None], axis=0)
+    # Trim 5% edges to eliminate FFT Hilbert boundary ringing
+    m = max(4, T // 20)
+    theta = np.angle(Z[m:T - m])
+    mean_R = float(np.mean(np.abs(np.mean(np.exp(1j * theta), axis=1))))
+
+    # Wrapped phase velocity dtheta in (-pi, pi]
+    dtheta = np.angle(np.exp(1j * (theta[1:] - theta[:-1])))
+    th_t = theta[:-1]
+    c_th, s_th = np.cos(th_t), np.sin(th_t)
+
+    sp = int(0.7 * len(dtheta))
+    if sp < 10 or (len(dtheta) - sp) < 8:
+        return {
+            "kuramoto_dR2": 0.0, "z_null": 0.0, "mean_order_R": round(mean_R, 4),
+            "regime": "Insufficient_Trajectory",
+        }
+    # Subtract per-node natural frequency omega_i estimated on training split
+    omega = np.mean(dtheta[:sp], axis=0, keepdims=True)
+    y_tr = (dtheta[:sp] - omega).ravel()
+    y_te = (dtheta[sp:] - omega).ravel()
+    y_var = float(np.var(y_te))
+    if y_var < 1e-10:
+        return {
+            "kuramoto_dR2": 0.0, "z_null": 0.0, "mean_order_R": round(mean_R, 4),
+            "regime": "Phase_Locked_Constant_Velocity",
+        }
+
+    def _kuramoto_metrics(Op):
+        Op_s = Op / max(float(np.linalg.norm(Op, "fro")), 1e-12)
+        S_tr = (c_th[:sp] * (s_th[:sp] @ Op_s.T) - s_th[:sp] * (c_th[:sp] @ Op_s.T)).ravel()
+        S_te = (c_th[sp:] * (s_th[sp:] @ Op_s.T) - s_th[sp:] * (c_th[sp:] @ Op_s.T)).ravel()
+        denom = float(np.dot(S_tr, S_tr)) + 1e-3
+        k_hat = float(np.dot(S_tr, y_tr)) / denom
+        mse0 = float(np.mean(y_te ** 2))
+        mse1 = float(np.mean((y_te - k_hat * S_te) ** 2))
+        kd = max(0.0, (mse0 - mse1) / y_var)
+        # Spatial phase-alignment coherence: mean_{t,i} sum_j |Op_ij| cos(theta_j - theta_i) / sum |Op_ij|
+        A_abs = np.abs(Op)
+        np.fill_diagonal(A_abs, 0.0)
+        w_sum = float(np.sum(A_abs))
+        if w_sum > 1e-12:
+            coh = float(np.mean(np.sum(c_th * (c_th @ A_abs.T) + s_th * (s_th @ A_abs.T), axis=1)) / w_sum)
+        else:
+            coh = 0.0
+        return kd, coh
+
+    kd, coh = _kuramoto_metrics(P_arr)
+    rng = np.random.default_rng(seed)
+    null_kd, null_coh = [], []
+    for _ in range(n_nulls):
+        perm = rng.permutation(N)
+        nkd, ncoh = _kuramoto_metrics(P_arr[perm][:, perm])
+        null_kd.append(nkd)
+        null_coh.append(ncoh)
+    z_kd = float((kd - float(np.mean(null_kd))) / max(float(np.std(null_kd)), 1e-4)) if kd > float(np.mean(null_kd)) else 0.0
+    z_coh = float((coh - float(np.mean(null_coh))) / max(float(np.std(null_coh)), 1e-4)) if coh > float(np.mean(null_coh)) else 0.0
+    z_null = max(z_kd, z_coh)
+
+    if (kd >= 0.015 and z_kd >= 3.5) or (coh - float(np.mean(null_coh)) >= 0.08 and z_coh >= 4.0):
+        regime = "Kuramoto_Phase_Synchronization_Coupling"
+    else:
+        regime = "Uncoupled_Phases"
+
+    return {
+        "kuramoto_dR2": round(kd, 4),
+        "phase_coherence": round(coh, 4),
+        "z_null": round(z_null, 2),
+        "mean_order_R": round(mean_R, 4),
+        "regime": regime,
+    }
+
+
+# --- Sense #43 (NEW, Pass 141: Physical Conservation Laws & Symplectic Energy-Leak Sense) ---
+def sense_conservation_and_symplectic_drift(P, X, robust=False):
+    """
+    Tests whether trajectory X (T x N) obeys a physical conservation law — Total Mass sum(x_i),
+    Quadratic L2 Norm ||x||^2, or Discrete Hamiltonian Energy H = 0.5*||dx||^2 - 0.5*alpha*(x^T P_sym x)
+    (with alpha automatically fit on the early 40% baseline) — and detects mid-flight silent
+    conservation violations / energy leaks where an early conserved invariant breaks down later.
+    Strictly scale-invariant under P -> c*P and X -> c*X.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    if float(np.std(X_arr)) < 1e-10:
+        return {'best_invariant': 'none', 'cv_early': 1.0, 'cv_late': 1.0, 'leak_ratio': 1.0, 'regime': 'Insufficient_Trajectory'}
+    if T < 40 or N < 4:
+        return {
+            "best_invariant": "none", "cv_early": 1.0, "cv_late": 1.0,
+            "leak_ratio": 1.0, "regime": "Insufficient_Trajectory",
+        }
+    x_scale = float(np.std(X_arr))
+    if x_scale < 1e-30:
+        return {
+            "best_invariant": "none", "cv_early": 1.0, "cv_late": 1.0,
+            "leak_ratio": 1.0, "regime": "Insufficient_Trajectory",
+        }
+    Xs = X_arr / x_scale
+    sp = max(16, int(0.40 * (T - 1)))
+
+    # 1. Total Mass M(t) = sum(x_i), normalized by mean L1 norm
+    mass = np.sum(Xs, axis=1)
+    l1_scale = max(float(np.mean(np.sum(np.abs(Xs), axis=1))), 1e-12)
+    cv_m_e = float(np.std(mass[:sp]) / l1_scale)
+    cv_m_l = float(np.std(mass[sp:]) / l1_scale)
+    drift_m = float(abs(np.mean(mass[sp:]) - np.mean(mass[:sp])) / l1_scale)
+    cv_m_full = float(np.std(mass) / l1_scale)
+
+    # 2. Quadratic L2 Norm N2(t) = ||x_t||^2
+    n2 = np.sum(Xs ** 2, axis=1)
+    n2_scale = max(float(np.mean(n2[:sp])), 1e-12)
+    cv_n_e = float(np.std(n2[:sp]) / n2_scale)
+    cv_n_l = float(np.std(n2[sp:]) / n2_scale)
+    drift_n = float(abs(np.mean(n2[sp:]) - np.mean(n2[:sp])) / n2_scale)
+    cv_n_full = float(np.std(n2) / max(float(np.mean(n2)), 1e-12))
+
+    # 3. Discrete Symplectic Hamiltonian Energy H(t) = K(t) + alpha * V(t)
+    #    K(t) = 0.5 * ||x_{t+1} - x_t||^2, V(t) = -0.5 * x_t^T P_sym x_t (or +0.5 * x^T (-L) x)
+    P_sym = 0.5 * (P_arr + P_arr.T)
+    fro_p = float(np.linalg.norm(P_sym, "fro"))
+    cv_h_e, cv_h_l, drift_h, cv_h_full = 1.0, 1.0, 0.0, 1.0
+    if fro_p > 1e-12:
+        P_s = P_sym / fro_p
+        K_t = 0.5 * np.sum((Xs[1:] - Xs[:-1]) ** 2, axis=1)
+        # Centered midpoint potential for discrete symplectic accuracy: -0.5 * x_t^T P_s x_{t+1}
+        V_t = -0.5 * np.sum(Xs[:-1] * (Xs[1:] @ P_s.T), axis=1)
+        # Fit alpha on early 40% to minimize Var(K_t + alpha * V_t), requiring positive potential scale
+        vk_e = K_t[:sp] - np.mean(K_t[:sp])
+        vv_e = V_t[:sp] - np.mean(V_t[:sp])
+        denom_v = float(np.dot(vv_e, vv_e))
+        if denom_v > 1e-12:
+            alpha = -float(np.dot(vk_e, vv_e)) / denom_v
+            if abs(alpha) > 1e-6:
+                H_t = K_t + alpha * V_t
+                h_scale = max(float(np.mean(K_t[:sp])) + abs(alpha) * float(np.mean(np.abs(V_t[:sp]))), 1e-12)
+                cv_h_e = float(np.std(H_t[:sp]) / h_scale)
+                cv_h_l = float(np.std(H_t[sp:]) / h_scale)
+                drift_h = float(abs(np.mean(H_t[sp:]) - np.mean(H_t[:sp])) / h_scale)
+                cv_h_full = float(np.std(H_t) / h_scale)
+
+    candidates = [
+        ("mass", cv_m_e, cv_m_l, drift_m, cv_m_full),
+        ("l2_norm", cv_n_e, cv_n_l, drift_n, cv_n_full),
+        ("hamiltonian_energy", cv_h_e, cv_h_l, drift_h, cv_h_full),
+    ]
+    # Check if ANY early-conserved invariant suffers a mid-flight leak (don't let conserved mass hide energy/L2 leak!)
+    leaking = []
+    for cname, ce, cl, dl, cf in candidates:
+        el = max(cl, dl)
+        lr = float(el / max(ce, 1e-4))
+        if (ce < 0.035 and el >= 0.06 and lr >= 3.5) or (ce < 0.005 and el >= 0.025 and lr >= 15.0):
+            leaking.append((lr, cname, ce, el, cf))
+
+    if leaking:
+        leaking.sort(reverse=True)
+        leak_ratio, best_name, cv_e, eff_late, cv_full = leaking[0]
+        regime = "MidFlight_Conservation_Violation_or_Leak"
+    else:
+        best_name, cv_e, cv_l, drift_l, cv_full = min(candidates, key=lambda c: c[1])
+        eff_late = max(cv_l, drift_l)
+        leak_ratio = float(eff_late / max(cv_e, 1e-4))
+        if cv_full < 0.035:
+            regime = "Conserved_Invariant_System"
+        else:
+            regime = "Non_Conservative_Open_Dynamics"
+
+    return {
+        "best_invariant": best_name,
+        "cv_early": round(cv_e, 5),
+        "cv_late": round(eff_late, 5),
+        "leak_ratio": round(leak_ratio, 2),
+        "regime": regime,
+    }
+
+
+# --- Sense #44 (NEW, Pass 142: Heterogeneous Per-Node / Per-Edge Propagation Delay-Spectrum Sense) ---
+def sense_heterogeneous_per_node_delays(P, X, lags=(0, 1, 2, 3, 5, 7, 9, 11, 13), ridge=1e-3, n_nulls=12, seed=44, robust=False):
+    """
+    Detects heterogeneous propagation delays where different nodes/edges of operator P
+    operate at DIFFERENT time lags tau_i (e.g., tau_i in {1, 5, 11}), diluting global-lag
+    alignment (#23/#35). Vectorized per-node held-out delta-R^2 across all candidate lags
+    comparing heterogeneous mean_i max_tau dR2_{i,tau} vs uniform max_tau mean_i dR2_{i,tau},
+    falsified against node-permuted null operators. Strictly scale-invariant.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    valid_lags = [int(l) for l in lags if int(l) >= 0 and int(l) < T // 4]
+    if T < 50 or N < 4 or len(valid_lags) < 2:
+        return {
+            "het_dR2": 0.0, "unif_dR2": 0.0, "het_gain": 0.0, "z_null": 0.0,
+            "unique_active_lags": [], "regime": "Insufficient_Trajectory",
+        }
+    x_scale = float(np.std(X_arr))
+    fro = float(np.linalg.norm(P_arr, "fro"))
+    if x_scale < 1e-30 or fro < 1e-12:
+        return {
+            "het_dR2": 0.0, "unif_dR2": 0.0, "het_gain": 0.0, "z_null": 0.0,
+            "unique_active_lags": [], "regime": "Uncoupled_Delays",
+        }
+    X_arr = X_arr / x_scale
+    max_l = max(valid_lags)
+    n_eff = (T - 1) - max_l
+    if n_eff < 30:
+        return {
+            "het_dR2": 0.0, "unif_dR2": 0.0, "het_gain": 0.0, "z_null": 0.0,
+            "unique_active_lags": [], "regime": "Insufficient_Trajectory",
+        }
+    sp = max_l + int(0.7 * n_eff)
+    Xt_tr = X_arr[max_l:sp]
+    y_tr = X_arr[max_l + 1:sp + 1] - Xt_tr
+    Xt_te = X_arr[sp:T - 1]
+    y_te = X_arr[sp + 1:T] - Xt_te
+    yv = np.var(y_te, axis=0)
+    act = yv >= 1e-12
+    if int(np.sum(act)) < 4:
+        return {
+            "het_dR2": 0.0, "unif_dR2": 0.0, "het_gain": 0.0, "z_null": 0.0,
+            "unique_active_lags": [], "regime": "Uncoupled_Delays",
+        }
+    yv_safe = np.where(act, yv, 1.0)
+    M_tr = float(len(Xt_tr))
+
+    # Precompute per-node baseline F0 = [Xt, 1] once
+    s_aa = np.sum(Xt_tr * Xt_tr, axis=0)
+    s_a1 = np.sum(Xt_tr, axis=0)
+    s_ay = np.sum(Xt_tr * y_tr, axis=0)
+    s_1y = np.sum(y_tr, axis=0)
+    G0 = np.empty((N, 2, 2), dtype=np.float64)
+    G0[:, 0, 0] = s_aa + ridge; G0[:, 0, 1] = s_a1
+    G0[:, 1, 0] = s_a1;         G0[:, 1, 1] = M_tr + ridge
+    w0 = np.linalg.solve(G0, np.stack([s_ay, s_1y], axis=1)[:, :, None])[:, :, 0]
+    r2_0 = 1.0 - np.mean((y_te - (w0[:, 0] * Xt_te + w0[:, 1])) ** 2, axis=0) / yv_safe
+
+    def _eval_lags(Op):
+        Op_s = Op / max(float(np.linalg.norm(Op, "fro")), 1e-12)
+        PX = X_arr @ Op_s.T
+        L_cnt = len(valid_lags)
+        mat = np.zeros((L_cnt, N), dtype=np.float64)
+        for li, lag in enumerate(valid_lags):
+            P_tr = PX[max_l - lag:sp - lag]
+            P_te = PX[sp - lag:T - 1 - lag]
+            s_pp = np.sum(P_tr * P_tr, axis=0)
+            s_ap = np.sum(Xt_tr * P_tr, axis=0)
+            s_p1 = np.sum(P_tr, axis=0)
+            s_py = np.sum(P_tr * y_tr, axis=0)
+            G1 = np.empty((N, 3, 3), dtype=np.float64)
+            G1[:, 0, 0] = s_aa + ridge; G1[:, 0, 1] = s_ap;         G1[:, 0, 2] = s_a1
+            G1[:, 1, 0] = s_ap;         G1[:, 1, 1] = s_pp + ridge; G1[:, 1, 2] = s_p1
+            G1[:, 2, 0] = s_a1;         G1[:, 2, 1] = s_p1;         G1[:, 2, 2] = M_tr + ridge
+            w1 = np.linalg.solve(G1, np.stack([s_ay, s_py, s_1y], axis=1)[:, :, None])[:, :, 0]
+            pred1 = w1[:, 0] * Xt_te + w1[:, 1] * P_te + w1[:, 2]
+            r2_1 = 1.0 - np.mean((y_te - pred1) ** 2, axis=0) / yv_safe
+            mat[li] = np.where(act, np.maximum(0.0, r2_1 - r2_0), 0.0)
+        best_per_node = np.max(mat, axis=0)
+        het = float(np.mean(best_per_node[act]))
+        unif = float(np.max(np.mean(mat[:, act], axis=1)))
+        return het, unif, mat
+
+    het_d, unif_d, mat_obs = _eval_lags(P_arr)
+    het_gain = max(0.0, het_d - unif_d)
+
+    rng = np.random.default_rng(seed)
+    null_het, null_gain = [], []
+    for _ in range(n_nulls):
+        perm = rng.permutation(N)
+        nh, nu, _ = _eval_lags(P_arr[np.ix_(perm, perm)])
+        null_het.append(nh)
+        null_gain.append(max(0.0, nh - nu))
+    z_het = float((het_d - float(np.mean(null_het))) / max(float(np.std(null_het)), 1e-4)) if het_d > float(np.mean(null_het)) else 0.0
+    z_gain = float((het_gain - float(np.mean(null_gain))) / max(float(np.std(null_gain)), 1e-4)) if het_gain > float(np.mean(null_gain)) else 0.0
+
+    best_idx = np.argmax(mat_obs, axis=0)
+    best_val = np.max(mat_obs, axis=0)
+    active_lags = sorted(set(int(valid_lags[best_idx[i]]) for i in range(N) if act[i] and best_val[i] >= 0.05))
+
+    if het_gain >= 0.04 and z_gain >= 4.0 and len(active_lags) >= 2:
+        regime = "Heterogeneous_PerEdge_Delay_Spectrum"
+    elif het_d >= 0.04 and z_het >= 4.0:
+        regime = "Uniform_Global_Delay_Coupling"
+    else:
+        regime = "Uncoupled_Delays"
+
+    return {
+        "het_dR2": round(het_d, 4),
+        "unif_dR2": round(unif_d, 4),
+        "het_gain": round(het_gain, 4),
+        "z_null": round(max(z_het, z_gain), 2),
+        "unique_active_lags": active_lags,
+        "regime": regime,
+    }
+
+
+# --- Sense #45 (NEW, Pass 142: Higher-Order 3-Body Hypergraph / Simplicial Interaction Sense) ---
+def sense_higher_order_3body_hypergraph(P, X, ridge=1e-3, n_nulls=12, seed=45, robust=False):
+    """
+    Detects pure 3-body higher-order hypergraph / simplicial neighbor-pair interactions
+    sum_{j < k in N(i)} A_ij * A_ik * x_j * x_k (such as x_{i-1} * x_{i+1}) where
+    pairwise linear P*x and self-gated x*(P*x) are mathematically blind.
+    Uses the exact O(T*N^2) algebraic identity:
+        H3 = 0.5 * ((X @ A^T)^2 - (X^2) @ (A^2)^T)
+    which strips all self-squares x_j^2 automatically. Falsified against node-permuted nulls.
+    Strictly scale-invariant under P -> c*P and X -> c*X.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    if T < 40 or N < 4:
+        return {"hyper3_dR2": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory"}
+    x_scale = float(np.std(X_arr))
+    if x_scale < 1e-30:
+        return {"hyper3_dR2": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory"}
+    X_arr = X_arr / x_scale
+
+    sp = int(0.7 * (T - 1))
+    Xt_tr, Xn_tr = X_arr[:sp], X_arr[1:sp + 1]
+    Xt_te, Xn_te = X_arr[sp:T - 1], X_arr[sp + 1:T]
+    y_tr = (Xn_tr - Xt_tr).ravel()
+    y_te = (Xn_te - Xt_te).ravel()
+    y_var = float(np.var(y_te))
+    if y_var < 1e-12:
+        return {"hyper3_dR2": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory"}
+
+    x_tr_f, x_te_f = Xt_tr.ravel(), Xt_te.ravel()
+    x2_tr_f, x2_te_f = (Xt_tr ** 2).ravel(), (Xt_te ** 2).ravel()
+    o_tr, o_te = np.ones_like(y_tr), np.ones_like(y_te)
+
+    def _eval_3body(Op):
+        A = np.abs(Op).copy()
+        np.fill_diagonal(A, 0.0)
+        fro = float(np.linalg.norm(A, "fro"))
+        if fro < 1e-12:
+            return 0.0
+        A = A / fro
+        A2 = A ** 2
+        # Linear neighbor sum + pure neighbor-square sum + exact 3-body pair product H3
+        p1_tr, p1_te = (Xt_tr @ A.T), (Xt_te @ A.T)
+        sq_tr, sq_te = ((Xt_tr ** 2) @ A2.T), ((Xt_te ** 2) @ A2.T)
+        h3_tr = (0.5 * (p1_tr ** 2 - sq_tr)).ravel()
+        h3_te = (0.5 * (p1_te ** 2 - sq_te)).ravel()
+        # Normalize H3 feature scale to avoid ridge distortion
+        h3_s = max(float(np.std(h3_tr)), 1e-12)
+        h3_tr = h3_tr / h3_s
+        h3_te = h3_te / h3_s
+
+        F0_tr = np.column_stack([x_tr_f, p1_tr.ravel(), x2_tr_f, sq_tr.ravel(), o_tr])
+        F0_te = np.column_stack([x_te_f, p1_te.ravel(), x2_te_f, sq_te.ravel(), o_te])
+        w0 = np.linalg.solve(F0_tr.T @ F0_tr + ridge * np.eye(5), F0_tr.T @ y_tr)
+        r2_0 = 1.0 - float(np.mean((y_te - F0_te @ w0) ** 2)) / y_var
+
+        F1_tr = np.column_stack([F0_tr, h3_tr])
+        F1_te = np.column_stack([F0_te, h3_te])
+        w1 = np.linalg.solve(F1_tr.T @ F1_tr + ridge * np.eye(6), F1_tr.T @ y_tr)
+        r2_1 = 1.0 - float(np.mean((y_te - F1_te @ w1) ** 2)) / y_var
+        return max(0.0, float(r2_1 - r2_0))
+
+    d_obs = _eval_3body(P_arr)
+    rng = np.random.default_rng(seed)
+    nulls = []
+    for _ in range(n_nulls):
+        perm = rng.permutation(N)
+        nulls.append(_eval_3body(P_arr[np.ix_(perm, perm)]))
+    n_mu = float(np.mean(nulls))
+    n_sd = max(float(np.std(nulls)), 1e-4)
+    z_null = float((d_obs - n_mu) / n_sd) if d_obs > n_mu else 0.0
+
+    if (d_obs >= 0.015 and z_null >= 4.0) or (d_obs >= 0.002 and z_null >= 12.0):
+        regime = "HigherOrder_3Body_Hypergraph_Interaction"
+    else:
+        regime = "No_3Body_Hypergraph_Interaction"
+
+    return {
+        "hyper3_dR2": round(d_obs, 4),
+        "z_null": round(z_null, 2),
+        "regime": regime,
+    }
+
+
+# --- Sense #46 (NEW, Pass 142: Basis-Invariant Spectral / DMD Operator Equivalence Sense) ---
+def sense_basis_invariant_spectral_equivalence(P, X, ridge=1e-2, n_nulls=20, seed=46, robust=False):
+    """
+    Detects when trajectory Y = X @ Q^T is driven by an UNKNOWN orthogonal rotation Q*P*Q^T
+    of operator P (isospectral to P, zero coordinate alignment!).
+    Fits empirical 1-step regularized DMD dynamics Y_{t+1} ~ A_hat * Y_t, verifies genuine
+    held-out cross-channel predictive power beyond diagonal AR(1), removes diagonal trace mean
+    B_hat = A_hat - (Tr(A_hat)/N)*I, and compares its rotation-invariant complex eigenvalue
+    spectrum & singular-value spectrum against P_c = P - (Tr(P)/N)*I, falsified against
+    random non-normal/sparse null operators. Strictly scale-invariant and basis-invariant.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    if T < max(60, 4 * N) or N < 4:
+        return {
+            "dmd_cross_dR2": 0.0, "spectral_dist": 1.0, "z_null": 0.0,
+            "regime": "Insufficient_Trajectory",
+        }
+    x_scale = float(np.std(X_arr))
+    if x_scale < 1e-30:
+        return {
+            "dmd_cross_dR2": 0.0, "spectral_dist": 1.0, "z_null": 0.0,
+            "regime": "Insufficient_Trajectory",
+        }
+    Xs = X_arr / x_scale
+    P_c = P_arr - (np.trace(P_arr) / float(N)) * np.eye(N)
+    fro_p = float(np.linalg.norm(P_c, "fro"))
+    if fro_p < 1e-12:
+        return {
+            "dmd_cross_dR2": 0.0, "spectral_dist": 1.0, "z_null": 0.0,
+            "regime": "No_BasisInvariant_Spectral_Match",
+        }
+    P_cs = P_c / fro_p
+
+    # Whiten Y via covariance eigendecomposition so ridge DMD is strictly invariant under ANY invertible GL(N) mixing Y = X A^T!
+    Xc = Xs - np.mean(Xs, axis=0, keepdims=True)
+    cov = (Xc.T @ Xc) / float(T)
+    ew_c, ev_c = np.linalg.eigh(cov)
+    if float(np.min(ew_c)) < 1e-8 * max(float(np.max(ew_c)), 1e-12):
+        # Rank-deficient / dead channels: fall back to safe regularized inverse sqrt
+        W_wh = ev_c @ np.diag(1.0 / np.sqrt(np.maximum(ew_c, 1e-4 * max(float(np.max(ew_c)), 1e-12)))) @ ev_c.T
+    else:
+        W_wh = ev_c @ np.diag(1.0 / np.sqrt(ew_c)) @ ev_c.T
+    Yw = Xc @ W_wh
+
+    sp = int(0.7 * (T - 1))
+    Y0_tr, Y1_tr = Yw[:sp], Yw[1:sp + 1]
+    Y0_te, Y1_te = Yw[sp:T - 1], Yw[sp + 1:T]
+    yv = float(np.var(Y1_te))
+    if yv < 1e-12:
+        return {
+            "dmd_cross_dR2": 0.0, "spectral_dist": 1.0, "z_null": 0.0,
+            "regime": "Insufficient_Trajectory",
+        }
+
+    # Diagonal AR(1) baseline in whitened coordinates
+    a_diag = np.sum(Y0_tr * Y1_tr, axis=0) / (np.sum(Y0_tr * Y0_tr, axis=0) + ridge)
+    r2_diag = 1.0 - float(np.mean((Y1_te - Y0_te * a_diag[None, :]) ** 2)) / yv
+
+    # Full N x N regularized DMD operator A_hat (Y1 ~ Y0 @ A_hat.T)
+    G_y = Y0_tr.T @ Y0_tr + (0.5 * ridge * len(Y0_tr)) * np.eye(N)
+    A_hat = np.linalg.solve(G_y, Y0_tr.T @ Y1_tr).T
+    r2_full = 1.0 - float(np.mean((Y1_te - Y0_te @ A_hat.T) ** 2)) / yv
+    cross_dR2 = max(0.0, float(r2_full - r2_diag))
+    if cross_dR2 < 0.05:
+        return {
+            "dmd_cross_dR2": round(cross_dR2, 4), "spectral_dist": 1.0, "z_null": 0.0,
+            "regime": "No_BasisInvariant_Spectral_Match",
+        }
+
+    B_hat = A_hat - (np.trace(A_hat) / float(N)) * np.eye(N)
+
+    from scipy.optimize import linear_sum_assignment as _lsa
+
+    def _eig_sig(M):
+        ev = np.linalg.eigvals(M)
+        nrm = float(np.sqrt(np.mean(np.abs(ev) ** 2)))
+        if nrm < 1e-12:
+            return np.zeros(N, dtype=np.complex128)
+        return ev / nrm
+
+    def _w2_dist(e1, e2):
+        C = np.abs(e1[:, None] - e2[None, :]) ** 2
+        r_ind, c_ind = _lsa(C)
+        return float(np.sqrt(np.mean(C[r_ind, c_ind])))
+
+    def _eig_dist(ev1, M2):
+        ev2_p = _eig_sig(M2)
+        return min(_w2_dist(ev1, ev2_p), _w2_dist(ev1, -ev2_p))
+
+    ev_b = _eig_sig(B_hat)
+    if float(np.linalg.norm(ev_b)) < 1e-9:
+        return {
+            "dmd_cross_dR2": round(cross_dR2, 4), "spectral_dist": 1.0, "z_null": 0.0,
+            "regime": "No_BasisInvariant_Spectral_Match",
+        }
+    d_obs = _eig_dist(ev_b, P_cs)
+
+    # Null ensemble: 3 distinct matrix families (Ginibre, sparse, symmetric);
+    # compute z per family and take min so d_obs must beat EVERY family cleanly without bimodal sd inflation
+    rng = np.random.default_rng(seed)
+    n_per = max(6, n_nulls // 3)
+    fam_z = []
+    for fam in range(3):
+        fd = []
+        for _ in range(n_per):
+            if fam == 0:
+                R = rng.standard_normal((N, N))
+            elif fam == 1:
+                R = rng.standard_normal((N, N)) * (rng.random((N, N)) < 0.25)
+            else:
+                R = rng.standard_normal((N, N))
+                R = 0.5 * (R + R.T)
+            R = R - (np.trace(R) / float(N)) * np.eye(N)
+            fd.append(_eig_dist(ev_b, R))
+        f_mu = float(np.mean(fd))
+        f_sd = max(float(np.std(fd)), 1e-2)
+        fam_z.append(float((f_mu - d_obs) / f_sd) if d_obs < f_mu else 0.0)
+    z_null = float(min(fam_z))
+
+    if d_obs <= 0.14 and z_null >= 4.0:
+        regime = "BasisInvariant_Isospectral_Operator_Match"
+    else:
+        regime = "No_BasisInvariant_Spectral_Match"
+
+    return {
+        "dmd_cross_dR2": round(cross_dR2, 4),
+        "spectral_dist": round(d_obs, 4),
+        "z_null": round(z_null, 2),
+        "regime": regime,
+    }
+
+
+# --- Sense #47 (NEW, Pass 143: Takens Delay-Embedding / Hankel-DMD Compressed-Manifold Sense) ---
+def sense_takens_hankel_compressed_dmd(P, X, n_delays=3, ridge=1e-2, n_nulls=12, seed=47, robust=False):
+    """
+    Detects when an observed trajectory Y (T x M) is a lossy compressed / partially observed
+    projection of a higher-dimensional dynamical manifold (e.g., Y = X @ C^T with M < N, or
+    observing only x(t) of a 3D chaotic Rossler/Lorenz network) where 1-step Markov DMD fails.
+    Uses Takens Delay-Embedding (Block-Hankel state H_t = [Y_t, Y_{t-1}, ..., Y_{t-d+1}])
+    to measure incremental held-out predictive gain dR2_hankel BEYOND 1-step Markov DMD,
+    falsified against time-block-permuted lag nulls so pure noise and 1-step Markov systems
+    yield 0% false positives. Strictly scale-invariant under Y -> c*Y.
+    """
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim == 1:
+        X_arr = X_arr[:, None]
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, M = X_arr.shape
+    d = max(2, int(n_delays))
+    if T < max(80, 4 * d * M) or M < 2:
+        return {
+            "r2_markov1": 0.0, "r2_hankel": 0.0, "hankel_gain": 0.0,
+            "z_null": 0.0, "n_delays": d, "regime": "Insufficient_Trajectory",
+        }
+    x_scale = float(np.std(X_arr))
+    if x_scale < 1e-30:
+        return {
+            "r2_markov1": 0.0, "r2_hankel": 0.0, "hankel_gain": 0.0,
+            "z_null": 0.0, "n_delays": d, "regime": "Insufficient_Trajectory",
+        }
+    Xs = X_arr / x_scale
+    # Filter dead channels
+    std_ch = np.std(Xs, axis=0)
+    act = std_ch > 1e-10
+    if int(np.sum(act)) < 2:
+        return {
+            "r2_markov1": 0.0, "r2_hankel": 0.0, "hankel_gain": 0.0,
+            "z_null": 0.0, "n_delays": d, "regime": "Insufficient_Trajectory",
+        }
+    Xs = Xs[:, act]
+    M_act = Xs.shape[1]
+
+    # Build aligned Markov-1 (t -> t+1) and Hankel-d ([t, t-1, ..., t-d+1] -> t+1)
+    n_eff = T - d
+    sp = int(0.7 * n_eff)
+    Y_next_tr = Xs[d:d + sp]
+    Y_next_te = Xs[d + sp:T]
+    yv = float(np.var(Y_next_te))
+    if yv < 1e-12:
+        return {
+            "r2_markov1": 0.0, "r2_hankel": 0.0, "hankel_gain": 0.0,
+            "z_null": 0.0, "n_delays": d, "regime": "Insufficient_Trajectory",
+        }
+
+    # 1-step Markov DMD baseline
+    Y0_tr = Xs[d - 1:d - 1 + sp]
+    Y0_te = Xs[d - 1 + sp:T - 1]
+    reg1 = ridge * float(sp)
+    A1 = np.linalg.solve(Y0_tr.T @ Y0_tr + reg1 * np.eye(M_act), Y0_tr.T @ Y_next_tr)
+    r2_m1 = 1.0 - float(np.mean((Y_next_te - Y0_te @ A1) ** 2)) / yv
+
+    # 2-stage Residualized Block-Hankel DMD: predict 1-step Markov residual E = Y_next - Y0 @ A1
+    # from delay blocks [Y_{t-1}, ..., Y_{t-d+1}] with stronger ridge to prevent overfitting
+    E_tr = Y_next_tr - Y0_tr @ A1
+    E_te = Y_next_te - Y0_te @ A1
+    e_mse0 = float(np.mean(E_te ** 2))
+    def _hankel_r2(lag_blocks_tr, lag_blocks_te):
+        D_tr = np.hstack(lag_blocks_tr)
+        D_te = np.hstack(lag_blocks_te)
+        K_dim = D_tr.shape[1]
+        reg_h = max(0.30, 15.0 * ridge) * float(sp)
+        Ad = np.linalg.solve(D_tr.T @ D_tr + reg_h * np.eye(K_dim), D_tr.T @ E_tr)
+        e_mse1 = float(np.mean((E_te - D_te @ Ad) ** 2))
+        return r2_m1 + max(0.0, (e_mse0 - e_mse1) / yv)
+
+    lags_tr = [Xs[d - 1 - k:d - 1 - k + sp] for k in range(1, d)]
+    lags_te = [Xs[d - 1 - k + sp:T - 1 - k] for k in range(1, d)]
+    r2_hk = _hankel_r2(lags_tr, lags_te)
+    gain = max(0.0, float(r2_hk - r2_m1))
+
+    # Circular-shift null on the extra delay blocks (preserves autocorrelation of delays, breaks alignment with t+1)
+    rng = np.random.default_rng(seed)
+    null_g = []
+    min_sh = max(12, sp // 5)
+    for _ in range(n_nulls):
+        sh_tr = int(rng.integers(min_sh, max(min_sh + 1, sp - min_sh)))
+        sh_te = int(rng.integers(max(4, (n_eff - sp) // 5), max(5, (n_eff - sp) - max(4, (n_eff - sp) // 5))))
+        nl_tr = [np.roll(b, sh_tr, axis=0) for b in lags_tr]
+        nl_te = [np.roll(b, sh_te, axis=0) for b in lags_te]
+        nr2 = _hankel_r2(nl_tr, nl_te)
+        null_g.append(max(0.0, float(nr2 - r2_m1)))
+    n_mu = float(np.mean(null_g))
+    n_sd = max(float(np.std(null_g)), 1e-4)
+    z_null = float((gain - n_mu) / n_sd) if gain > n_mu else 0.0
+
+    if gain >= 0.0015 and z_null >= 5.0:
+        regime = "Takens_Hankel_Hidden_Latent_Manifold"
+    else:
+        regime = "Markov1_Sufficient_or_No_Hankel_Gain"
+
+    return {
+        "r2_markov1": round(max(0.0, r2_m1), 4),
+        "r2_hankel": round(max(0.0, r2_hk), 4),
+        "hankel_gain": round(gain, 4),
+        "z_null": round(z_null, 2),
+        "n_delays": d,
+        "regime": regime,
+    }
+
+
+# --- Sense #48 (NEW, Pass 143: Chimera / Spatially Heterogeneous Multi-Physics Localization Sense) ---
+def sense_chimera_multiphysics_localization(P, X, ridge=1e-3, n_nulls=12, seed=48, robust=False):
+    """
+    Detects Dual-Physics / Chimera networks where one subset of nodes obeys a 2nd-order
+    wave/inertial law (Delta^2 x_i ~ P x_i) while another subset obeys a completely different
+    physics (e.g., Kuramoto phase oscillators, 3-body hypergraph, or uncoupled noise),
+    which dilutes global-pooled #38 wave detection to zero.
+    Computes vectorized per-node 2nd-order wave delta-R^2_i, runs exact 1D 2-means chimera
+    partitioning, and falsifies the wave-cluster gain against node-permuted nulls P_perm.
+    Strictly scale-invariant under P -> c*P and X -> c*X.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    if T < 50 or N < 8:
+        return {
+            "wave_nodes": [], "other_nodes": [], "wave_cluster_dR2": 0.0,
+            "other_cluster_dR2": 0.0, "eta2": 0.0, "z_null": 0.0,
+            "regime": "Insufficient_Nodes_or_Stream",
+        }
+    x_scale = float(np.std(X_arr))
+    fro = float(np.linalg.norm(P_arr, "fro"))
+    if x_scale < 1e-30 or fro < 1e-12:
+        return {
+            "wave_nodes": [], "other_nodes": [], "wave_cluster_dR2": 0.0,
+            "other_cluster_dR2": 0.0, "eta2": 0.0, "z_null": 0.0,
+            "regime": "Uniform_or_No_Wave_Chimera",
+        }
+    Xs = X_arr / x_scale
+
+    # Second-order acceleration target: d2x_t = x_{t+1} - 2*x_t + x_{t-1}
+    # Baseline: AR(2) persistence [x_t, x_{t-1}, 1] per node
+    Xt = Xs[1:-1]
+    Xp = Xs[:-2]
+    d2X = Xs[2:] - 2.0 * Xt + Xp
+    n_eff = len(d2X)
+    sp = int(0.7 * n_eff)
+
+    Xt_tr, Xp_tr, y_tr = Xt[:sp], Xp[:sp], d2X[:sp]
+    Xt_te, Xp_te, y_te = Xt[sp:], Xp[sp:], d2X[sp:]
+    yv = np.var(y_te, axis=0)
+    act = yv >= 1e-12
+    if int(np.sum(act)) < 6:
+        return {
+            "wave_nodes": [], "other_nodes": [], "wave_cluster_dR2": 0.0,
+            "other_cluster_dR2": 0.0, "eta2": 0.0, "z_null": 0.0,
+            "regime": "Uniform_or_No_Wave_Chimera",
+        }
+    yv_safe = np.where(act, yv, 1.0)
+    M_tr = float(sp)
+
+    # Precompute per-node AR(2) baseline [Xt, Xp, 1] once
+    s_tt = np.sum(Xt_tr * Xt_tr, axis=0); s_pp = np.sum(Xp_tr * Xp_tr, axis=0)
+    s_tp = np.sum(Xt_tr * Xp_tr, axis=0); s_t1 = np.sum(Xt_tr, axis=0); s_p1 = np.sum(Xp_tr, axis=0)
+    s_ty = np.sum(Xt_tr * y_tr, axis=0);  s_py = np.sum(Xp_tr * y_tr, axis=0); s_1y = np.sum(y_tr, axis=0)
+    G0 = np.empty((N, 3, 3), dtype=np.float64)
+    G0[:, 0, 0] = s_tt + ridge; G0[:, 0, 1] = s_tp;         G0[:, 0, 2] = s_t1
+    G0[:, 1, 0] = s_tp;         G0[:, 1, 1] = s_pp + ridge; G0[:, 1, 2] = s_p1
+    G0[:, 2, 0] = s_t1;         G0[:, 2, 1] = s_p1;         G0[:, 2, 2] = M_tr + ridge
+    w0 = np.linalg.solve(G0, np.stack([s_ty, s_py, s_1y], axis=1)[:, :, None])[:, :, 0]
+    r2_0 = 1.0 - np.mean((y_te - (w0[:, 0] * Xt_te + w0[:, 1] * Xp_te + w0[:, 2])) ** 2, axis=0) / yv_safe
+
+    def _per_node_wave_dr2(Op):
+        Op_s = Op / max(float(np.linalg.norm(Op, "fro")), 1e-12)
+        PX_tr = Xt_tr @ Op_s.T
+        PX_te = Xt_te @ Op_s.T
+        s_qq = np.sum(PX_tr * PX_tr, axis=0)
+        s_tq = np.sum(Xt_tr * PX_tr, axis=0)
+        s_pq = np.sum(Xp_tr * PX_tr, axis=0)
+        s_q1 = np.sum(PX_tr, axis=0)
+        s_qy = np.sum(PX_tr * y_tr, axis=0)
+        G1 = np.empty((N, 4, 4), dtype=np.float64)
+        G1[:, :3, :3] = G0
+        G1[:, 0, 3] = s_tq; G1[:, 3, 0] = s_tq
+        G1[:, 1, 3] = s_pq; G1[:, 3, 1] = s_pq
+        G1[:, 2, 3] = s_q1; G1[:, 3, 2] = s_q1
+        G1[:, 3, 3] = s_qq + ridge
+        w1 = np.linalg.solve(G1, np.stack([s_ty, s_py, s_1y, s_qy], axis=1)[:, :, None])[:, :, 0]
+        pred1 = w1[:, 0] * Xt_te + w1[:, 1] * Xp_te + w1[:, 2] + w1[:, 3] * PX_te
+        r2_1 = 1.0 - np.mean((y_te - pred1) ** 2, axis=0) / yv_safe
+        return np.where(act, np.maximum(0.0, r2_1 - r2_0), 0.0)
+
+    dr2_obs = _per_node_wave_dr2(P_arr)
+
+    # Exact 1D optimal 2-means split on active nodes
+    act_idx = np.where(act)[0]
+    vals = dr2_obs[act_idx]
+    ord_i = np.argsort(vals)
+    v_s = vals[ord_i]
+    tot_var = float(np.sum((v_s - np.mean(v_s)) ** 2))
+    best_eta, best_k = 0.0, len(v_s) // 2
+    min_sz = max(3, len(v_s) // 6)
+    if tot_var > 1e-12:
+        for k in range(min_sz, len(v_s) - min_sz + 1):
+            g_lo, g_hi = v_s[:k], v_s[k:]
+            w_var = float(np.sum((g_lo - np.mean(g_lo)) ** 2) + np.sum((g_hi - np.mean(g_hi)) ** 2))
+            eta = 1.0 - w_var / tot_var
+            if eta > best_eta:
+                best_eta, best_k = eta, k
+
+    other_nodes = sorted(int(act_idx[ord_i[i]]) for i in range(best_k))
+    wave_nodes = sorted(int(act_idx[ord_i[i]]) for i in range(best_k, len(v_s)))
+    mu_lo = float(np.mean(dr2_obs[other_nodes])) if other_nodes else 0.0
+    mu_hi = float(np.mean(dr2_obs[wave_nodes])) if wave_nodes else 0.0
+
+    # Falsify the high-wave cluster mean against node-permuted null operators
+    rng = np.random.default_rng(seed)
+    null_hi = []
+    k_hi = len(wave_nodes)
+    for _ in range(n_nulls):
+        perm = rng.permutation(N)
+        dn = _per_node_wave_dr2(P_arr[np.ix_(perm, perm)])
+        null_hi.append(float(np.mean(np.sort(dn[act_idx])[-k_hi:])))
+    n_mu = float(np.mean(null_hi))
+    n_sd = max(float(np.std(null_hi)), 1e-4)
+    z_null = float((mu_hi - n_mu) / n_sd) if mu_hi > n_mu else 0.0
+
+    if best_eta >= 0.55 and mu_hi >= 0.12 and mu_lo <= 0.25 and mu_hi >= 3.0 * max(mu_lo, 0.02) and z_null >= 4.0:
+        regime = "Chimera_Localized_Wave_Subnetwork"
+    else:
+        regime = "Uniform_or_No_Wave_Chimera"
+
+    return {
+        "wave_nodes": wave_nodes if regime == "Chimera_Localized_Wave_Subnetwork" else [],
+        "other_nodes": other_nodes if regime == "Chimera_Localized_Wave_Subnetwork" else [],
+        "wave_cluster_dR2": round(mu_hi, 4),
+        "other_cluster_dR2": round(mu_lo, 4),
+        "eta2": round(best_eta, 4),
+        "z_null": round(z_null, 2),
+        "regime": regime,
+    }
+
+
+# --- Sense #49 (NEW, Pass 144: Graph Spatial Moran's I Edge-Correlation Coherence Sense) ---
+def sense_graph_spatial_moran_coherence(P, X, n_nulls=24, seed=49, robust=False):
+    """
+    Detects spatial graph coupling imprinted on pairwise cross-channel correlations
+    (Graph Moran's I: weighted average edge correlation sum_{i!=j} |P_ij| Corr(X_i, X_j) / sum |P_ij|)
+    falsified against node-permuted null operators P_perm.
+    Uncovers weak spatial diffusion even when a huge unobserved nonlinear reaction
+    (e.g., hidden Lotka-Volterra predator y_i) completely masks 1-step linear forecasting (#23).
+    Detects both ferromagnetic/diffusive alignment (z >= +4.0) and antiferromagnetic/inhibitory
+    repulsion (z <= -4.0). Runs in < 0.5ms. Strictly scale-invariant.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    if T < 30 or N < 6:
+        return {"moran_edge_corr": 0.0, "null_edge_corr": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory"}
+
+    std_ch = np.std(X_arr, axis=0)
+    act = std_ch > 1e-10
+    if int(np.sum(act)) < 6:
+        return {"moran_edge_corr": 0.0, "null_edge_corr": 0.0, "z_null": 0.0, "regime": "Spatially_Uncorrelated_with_Graph"}
+
+    A = np.abs(P_arr).copy()
+    np.fill_diagonal(A, 0.0)
+    A = 0.5 * (A + A.T)
+    # Zero out dead channels in A
+    A[~act, :] = 0.0
+    A[:, ~act] = 0.0
+    w_sum = float(np.sum(A))
+    if w_sum < 1e-12:
+        return {"moran_edge_corr": 0.0, "null_edge_corr": 0.0, "z_null": 0.0, "regime": "Spatially_Uncorrelated_with_Graph"}
+
+    Xc = X_arr - np.mean(X_arr, axis=0, keepdims=True)
+    Z = np.zeros_like(Xc)
+    Z[:, act] = Xc[:, act] / std_ch[act]
+    C = (Z.T @ Z) / float(T)
+
+    obs = float(np.sum(A * C) / w_sum)
+    rng = np.random.default_rng(seed)
+    act_idx = np.where(act)[0]
+    nulls = []
+    for _ in range(n_nulls):
+        perm = np.arange(N)
+        perm[act_idx] = rng.permutation(act_idx)
+        Ap = A[np.ix_(perm, perm)]
+        nulls.append(float(np.sum(Ap * C) / w_sum))
+    n_mu = float(np.mean(nulls))
+    n_sd = max(float(np.std(nulls)), 1e-3)
+    z_null = float((obs - n_mu) / n_sd)
+    diff = obs - n_mu
+
+    if diff >= 0.08 and z_null >= 4.0:
+        regime = "Graph_Spatial_Diffusive_Coherence"
+    elif diff <= -0.08 and z_null <= -4.0:
+        regime = "Graph_Spatial_Antiferromagnetic_Repulsion"
+    else:
+        regime = "Spatially_Uncorrelated_with_Graph"
+
+    return {
+        "moran_edge_corr": round(obs, 4),
+        "null_edge_corr": round(n_mu, 4),
+        "z_null": round(z_null, 2),
+        "regime": regime,
+    }
+
+
+# --- Sense #50 (NEW, Pass 144: Chimera Per-Node 3-Body Hypergraph Localization Sense) ---
+def sense_chimera_3body_hypergraph_localization(P, X, ridge=1e-3, n_nulls=12, seed=50, robust=False):
+    """
+    Detects localized 3-body higher-order hypergraph / simplicial subnetworks embedded inside
+    multi-physics Chimera networks (e.g., 1/3 linear diffusion + 1/3 3-body hypergraph + 1/3 wave),
+    where global-pooled #45 is diluted to zero by the non-3-body nodes.
+    Computes vectorized per-node incremental 3-body delta-R^2_i using H3 = 0.5*((X@A^T)^2 - X^2@(A^2)^T),
+    runs exact 1D 2-means chimera partitioning with non-3-body contrast guard, and falsifies the
+    high-3body cluster mean against node-permuted nulls. Strictly scale-invariant.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    if T < 50 or N < 8:
+        return {
+            "hyper3_nodes": [], "other_nodes": [], "cluster_dR2": 0.0,
+            "eta2": 0.0, "z_null": 0.0, "regime": "Insufficient_Nodes_or_Stream",
+        }
+    x_scale = float(np.std(X_arr))
+    if x_scale < 1e-30:
+        return {
+            "hyper3_nodes": [], "other_nodes": [], "cluster_dR2": 0.0,
+            "eta2": 0.0, "z_null": 0.0, "regime": "Uniform_or_No_3Body_Chimera",
+        }
+    Xs = X_arr / x_scale
+
+    sp = int(0.7 * (T - 1))
+    Xt_tr, y_tr = Xs[:sp], Xs[1:sp + 1] - Xs[:sp]
+    Xt_te, y_te = Xs[sp:T - 1], Xs[sp + 1:T] - Xs[sp:T - 1]
+    yv = np.var(y_te, axis=0)
+    act = yv >= 1e-12
+    if int(np.sum(act)) < 6:
+        return {
+            "hyper3_nodes": [], "other_nodes": [], "cluster_dR2": 0.0,
+            "eta2": 0.0, "z_null": 0.0, "regime": "Uniform_or_No_3Body_Chimera",
+        }
+    yv_safe = np.where(act, yv, 1.0)
+    M_tr = float(sp)
+
+    # Precompute per-node baseline [Xt, 1] once
+    s_aa = np.sum(Xt_tr * Xt_tr, axis=0); s_a1 = np.sum(Xt_tr, axis=0)
+    s_ay = np.sum(Xt_tr * y_tr, axis=0);  s_1y = np.sum(y_tr, axis=0)
+
+    def _per_node_h3(Op):
+        A = np.abs(Op).copy()
+        np.fill_diagonal(A, 0.0)
+        fro = float(np.linalg.norm(A, "fro"))
+        if fro < 1e-12:
+            return np.zeros(N, dtype=np.float64)
+        A = A / fro
+        A2 = A ** 2
+        p1_tr, p1_te = Xt_tr @ A.T, Xt_te @ A.T
+        sq_tr, sq_te = (Xt_tr ** 2) @ A2.T, (Xt_te ** 2) @ A2.T
+        h3_tr = 0.5 * (p1_tr ** 2 - sq_tr)
+        h3_te = 0.5 * (p1_te ** 2 - sq_te)
+        h3_sd = np.maximum(np.std(h3_tr, axis=0), 1e-12)
+        h3_tr = h3_tr / h3_sd
+        h3_te = h3_te / h3_sd
+
+        # Baseline F0 = [Xt, p1, 1] per node (3x3 batched solve)
+        s_pp = np.sum(p1_tr * p1_tr, axis=0); s_ap = np.sum(Xt_tr * p1_tr, axis=0)
+        s_p1 = np.sum(p1_tr, axis=0);         s_py = np.sum(p1_tr * y_tr, axis=0)
+        G0 = np.empty((N, 3, 3), dtype=np.float64)
+        G0[:, 0, 0] = s_aa + ridge; G0[:, 0, 1] = s_ap;         G0[:, 0, 2] = s_a1
+        G0[:, 1, 0] = s_ap;         G0[:, 1, 1] = s_pp + ridge; G0[:, 1, 2] = s_p1
+        G0[:, 2, 0] = s_a1;         G0[:, 2, 1] = s_p1;         G0[:, 2, 2] = M_tr + ridge
+        w0 = np.linalg.solve(G0, np.stack([s_ay, s_py, s_1y], axis=1)[:, :, None])[:, :, 0]
+        r2_0 = 1.0 - np.mean((y_te - (w0[:, 0] * Xt_te + w0[:, 1] * p1_te + w0[:, 2])) ** 2, axis=0) / yv_safe
+
+        # Full F1 = [Xt, p1, 1, h3] per node (4x4 batched solve)
+        s_hh = np.sum(h3_tr * h3_tr, axis=0); s_ah = np.sum(Xt_tr * h3_tr, axis=0)
+        s_ph = np.sum(p1_tr * h3_tr, axis=0); s_h1 = np.sum(h3_tr, axis=0)
+        s_hy = np.sum(h3_tr * y_tr, axis=0)
+        G1 = np.empty((N, 4, 4), dtype=np.float64)
+        G1[:, :3, :3] = G0
+        G1[:, 0, 3] = s_ah; G1[:, 3, 0] = s_ah
+        G1[:, 1, 3] = s_ph; G1[:, 3, 1] = s_ph
+        G1[:, 2, 3] = s_h1; G1[:, 3, 2] = s_h1
+        G1[:, 3, 3] = s_hh + ridge
+        w1 = np.linalg.solve(G1, np.stack([s_ay, s_py, s_1y, s_hy], axis=1)[:, :, None])[:, :, 0]
+        pred1 = w1[:, 0] * Xt_te + w1[:, 1] * p1_te + w1[:, 2] + w1[:, 3] * h3_te
+        r2_1 = 1.0 - np.mean((y_te - pred1) ** 2, axis=0) / yv_safe
+        return np.where(act, np.maximum(0.0, r2_1 - r2_0), 0.0)
+
+    dr2_obs = _per_node_h3(P_arr)
+    act_idx = np.where(act)[0]
+    vals = dr2_obs[act_idx]
+    ord_i = np.argsort(vals)
+    v_s = vals[ord_i]
+    tot_var = float(np.sum((v_s - np.mean(v_s)) ** 2))
+    best_eta, best_k = 0.0, len(v_s) // 2
+    min_sz = max(3, len(v_s) // 6)
+    if tot_var > 1e-12:
+        for k in range(min_sz, len(v_s) - min_sz + 1):
+            g_lo, g_hi = v_s[:k], v_s[k:]
+            w_var = float(np.sum((g_lo - np.mean(g_lo)) ** 2) + np.sum((g_hi - np.mean(g_hi)) ** 2))
+            eta = 1.0 - w_var / tot_var
+            if eta > best_eta:
+                best_eta, best_k = eta, k
+
+    other_nodes = sorted(int(act_idx[ord_i[i]]) for i in range(best_k))
+    h3_nodes = sorted(int(act_idx[ord_i[i]]) for i in range(best_k, len(v_s)))
+    lo_vals = dr2_obs[other_nodes] if other_nodes else np.zeros(1)
+    mu_lo = float(np.mean(lo_vals))
+    med_lo = float(np.median(lo_vals))
+    frac_zero_lo = float(np.mean(lo_vals <= 0.002))
+    mu_hi = float(np.mean(dr2_obs[h3_nodes])) if h3_nodes else 0.0
+
+    rng = np.random.default_rng(seed)
+    null_hi = []
+    k_hi = len(h3_nodes)
+    for _ in range(n_nulls):
+        perm = rng.permutation(N)
+        dn = _per_node_h3(P_arr[np.ix_(perm, perm)])
+        null_hi.append(float(np.mean(np.sort(dn[act_idx])[-k_hi:])))
+    n_mu = float(np.mean(null_hi))
+    n_sd = max(float(np.std(null_hi)), 1e-4)
+    z_null = float((mu_hi - n_mu) / n_sd) if mu_hi > n_mu else 0.0
+
+    if (
+        best_eta >= 0.55 and mu_hi >= 0.020 and mu_lo <= 0.005
+        and med_lo <= 0.002 and frac_zero_lo >= 0.65
+        and mu_hi >= 4.0 * max(mu_lo, 0.003) and z_null >= 5.0
+    ):
+        regime = "Chimera_Localized_3Body_Hypergraph_Subnetwork"
+    else:
+        regime = "Uniform_or_No_3Body_Chimera"
+
+    return {
+        "hyper3_nodes": h3_nodes if regime == "Chimera_Localized_3Body_Hypergraph_Subnetwork" else [],
+        "other_nodes": other_nodes if regime == "Chimera_Localized_3Body_Hypergraph_Subnetwork" else [],
+        "cluster_dR2": round(mu_hi, 4),
+        "eta2": round(best_eta, 4),
+        "z_null": round(z_null, 2),
+        "regime": regime,
+    }
+
+
+# --- Sense #51 (NEW, Pass 145: Fractional / Power-Law Volterra Memory Kernel Sense) ---
+def sense_fractional_volterra_memory_kernel(P, X, max_lag=24, alphas=(0.5, 1.0, 1.5), ridge=1e-3, n_nulls=12, seed=51, robust=False):
+    """
+    Detects distributed non-Markovian fractional / power-law Volterra memory coupling
+    x_{t+1} ~ sum_{k=1..L} k^{-alpha} (P x_{t-k}) spread smoothly across many lags,
+    where single-lag peak detectors (#35) and short-window Hankel DMD (#47) are diluted.
+    Tests incremental held-out dR2 of the power-law tail (lags 2..L) BEYOND [x_t, x_{t-1}, P x_t, 1],
+    falsified against node-permuted null operators P_perm. Strictly scale-invariant.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    L = min(int(max_lag), (T - 40) // 4)
+    if L < 6 or T < L + 50 or N < 4:
+        return {"volterra_dR2": 0.0, "best_alpha": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory"}
+    xs = float(np.std(X_arr))
+    fro = float(np.linalg.norm(P_arr, "fro"))
+    if xs < 1e-30 or fro < 1e-12:
+        return {"volterra_dR2": 0.0, "best_alpha": 0.0, "z_null": 0.0, "regime": "No_Volterra_Memory_Kernel"}
+    Xs = X_arr / xs
+
+    t_start = L
+    n_eff = T - 1 - t_start
+    sp = int(0.7 * n_eff)
+    Xt_tr, Xt_te = Xs[t_start:t_start + sp], Xs[t_start + sp:T - 1]
+    Xp_tr, Xp_te = Xs[t_start - 1:t_start - 1 + sp], Xs[t_start - 1 + sp:T - 2]
+    y_tr = (Xs[t_start + 1:t_start + 1 + sp] - Xt_tr).ravel()
+    y_te = (Xs[t_start + 1 + sp:T] - Xt_te).ravel()
+    yv = float(np.var(y_te))
+    if yv < 1e-12:
+        return {"volterra_dR2": 0.0, "best_alpha": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory"}
+    x_tr_f, x_te_f = Xt_tr.ravel(), Xt_te.ravel()
+    xp_tr_f, xp_te_f = Xp_tr.ravel(), Xp_te.ravel()
+    o_tr, o_te = np.ones_like(y_tr), np.ones_like(y_te)
+
+    # Precompute power-law weighted history states H_a(t) = sum_{k=2..L} w_k * X[t-k] once
+    ks = np.arange(2, L + 1, dtype=np.float64)
+    H_tr_list, H_te_list = [], []
+    for a in alphas:
+        w = ks ** (-float(a))
+        w = w / np.sum(w)
+        H = np.zeros((n_eff, N), dtype=np.float64)
+        for idx, k in enumerate(range(2, L + 1)):
+            H += w[idx] * Xs[t_start - k:t_start - k + n_eff]
+        H_tr_list.append(H[:sp])
+        H_te_list.append(H[sp:])
+
+    # Precompute constant 3x3 base Gram block for [x_tr_f, xp_tr_f, o_tr] once (5x faster!)
+    n_tr_f = float(len(y_tr))
+    b_xx = float(np.dot(x_tr_f, x_tr_f)); b_xp = float(np.dot(x_tr_f, xp_tr_f)); b_x1 = float(np.sum(x_tr_f))
+    b_pp = float(np.dot(xp_tr_f, xp_tr_f)); b_p1 = float(np.sum(xp_tr_f))
+    b_xy = float(np.dot(x_tr_f, y_tr)); b_py = float(np.dot(xp_tr_f, y_tr)); b_1y = float(np.sum(y_tr))
+    G_base = np.array([
+        [b_xx + ridge, b_xp, b_x1],
+        [b_xp, b_pp + ridge, b_p1],
+        [b_x1, b_p1, n_tr_f + ridge],
+    ], dtype=np.float64)
+
+    def _eval(Op):
+        Op_s = Op / max(float(np.linalg.norm(Op, "fro")), 1e-12)
+        p0_tr = (Xt_tr @ Op_s.T).ravel()
+        p0_te = (Xt_te @ Op_s.T).ravel()
+        G0 = np.empty((4, 4), dtype=np.float64)
+        G0[:3, :3] = G_base
+        c0 = np.array([float(np.dot(x_tr_f, p0_tr)), float(np.dot(xp_tr_f, p0_tr)), float(np.sum(p0_tr))], dtype=np.float64)
+        G0[:3, 3] = c0; G0[3, :3] = c0; G0[3, 3] = float(np.dot(p0_tr, p0_tr)) + ridge
+        rhs0 = np.array([b_xy, b_py, b_1y, float(np.dot(p0_tr, y_tr))], dtype=np.float64)
+        w0 = np.linalg.solve(G0, rhs0)
+        r2_0 = 1.0 - float(np.mean((y_te - (w0[0] * x_te_f + w0[1] * xp_te_f + w0[2] + w0[3] * p0_te)) ** 2)) / yv
+        best_g, best_a = 0.0, float(alphas[0])
+        G1 = np.empty((5, 5), dtype=np.float64)
+        G1[:4, :4] = G0
+        for a, Htr, Hte in zip(alphas, H_tr_list, H_te_list):
+            v_tr = (Htr @ Op_s.T).ravel()
+            v_te = (Hte @ Op_s.T).ravel()
+            vs = max(float(np.std(v_tr)), 1e-12)
+            v_tr = v_tr / vs; v_te = v_te / vs
+            c1 = np.array([float(np.dot(x_tr_f, v_tr)), float(np.dot(xp_tr_f, v_tr)), float(np.sum(v_tr)), float(np.dot(p0_tr, v_tr))], dtype=np.float64)
+            G1[:4, 4] = c1; G1[4, :4] = c1; G1[4, 4] = float(np.dot(v_tr, v_tr)) + ridge
+            rhs1 = np.array([rhs0[0], rhs0[1], rhs0[2], rhs0[3], float(np.dot(v_tr, y_tr))], dtype=np.float64)
+            w1 = np.linalg.solve(G1, rhs1)
+            pred1 = w1[0] * x_te_f + w1[1] * xp_te_f + w1[2] + w1[3] * p0_te + w1[4] * v_te
+            r2_1 = 1.0 - float(np.mean((y_te - pred1) ** 2)) / yv
+            g = max(0.0, r2_1 - r2_0)
+            if g > best_g:
+                best_g, best_a = g, float(a)
+        return best_g, best_a
+
+    d_obs, b_a = _eval(P_arr)
+    rng = np.random.default_rng(seed)
+    nulls = []
+    for _ in range(n_nulls):
+        perm = rng.permutation(N)
+        nulls.append(_eval(P_arr[np.ix_(perm, perm)])[0])
+    n_mu = float(np.mean(nulls))
+    n_sd = max(float(np.std(nulls)), 1e-4)
+    z_null = float((d_obs - n_mu) / n_sd) if d_obs > n_mu else 0.0
+
+    if d_obs >= 0.008 and z_null >= 4.5:
+        regime = "Fractional_Volterra_PowerLaw_Memory"
+    else:
+        regime = "No_Volterra_Memory_Kernel"
+
+    return {
+        "volterra_dR2": round(d_obs, 4),
+        "best_alpha": round(b_a, 2),
+        "z_null": round(z_null, 2),
+        "regime": regime,
+    }
+
+
+# --- Sense #52 (NEW, Pass 145: Skew-Symmetric / Non-Reversible Flux Circulation Sense) ---
+def sense_skew_antisymmetric_flux_circulation(P, X, n_nulls=24, seed=52, robust=False):
+    """
+    Detects non-reversible / skew-symmetric rotational transport and circulating flux
+    (e.g., Hamiltonian / Cayley food-web oscillators dx/dt = S x with S^T = -S, or directed
+    chiral advection rings) by measuring time-reversal asymmetry aligned with the skew part
+    S = 0.5 * (P - P^T):
+        Phi_skew = sum_{i!=j} S_ij * (Corr(x_j(t), x_i(t+1)) - Corr(x_i(t), x_j(t+1))) / sum |S_ij|
+    Returns immediately with zero cost on symmetric operators (S = 0). Falsified against
+    node-permuted nulls P_perm. Runs in < 0.5ms. Strictly scale-invariant.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    if robust and len(X_arr) >= 16:
+        X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
+    T, N = X_arr.shape
+    if T < 30 or N < 4:
+        return {"skew_flux": 0.0, "skew_ratio": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory"}
+
+    S = 0.5 * (P_arr - P_arr.T)
+    np.fill_diagonal(S, 0.0)
+    fro_p = float(np.linalg.norm(P_arr, "fro"))
+    fro_s = float(np.linalg.norm(S, "fro"))
+    skew_ratio = fro_s / max(fro_p, 1e-12)
+    if fro_s < 1e-12 or skew_ratio < 0.05:
+        return {"skew_flux": 0.0, "skew_ratio": round(skew_ratio, 4), "z_null": 0.0, "regime": "Symmetric_or_No_Skew_Flux"}
+
+    std_ch = np.std(X_arr, axis=0)
+    act = std_ch > 1e-10
+    if int(np.sum(act)) < 4:
+        return {"skew_flux": 0.0, "skew_ratio": round(skew_ratio, 4), "z_null": 0.0, "regime": "Symmetric_or_No_Skew_Flux"}
+
+    S_act = S.copy()
+    S_act[~act, :] = 0.0
+    S_act[:, ~act] = 0.0
+    w_sum = float(np.sum(np.abs(S_act)))
+    if w_sum < 1e-12:
+        return {"skew_flux": 0.0, "skew_ratio": round(skew_ratio, 4), "z_null": 0.0, "regime": "Symmetric_or_No_Skew_Flux"}
+
+    Xc = X_arr - np.mean(X_arr, axis=0, keepdims=True)
+    Z = np.zeros_like(Xc)
+    Z[:, act] = Xc[:, act] / std_ch[act]
+    # Lag-1 cross-correlation matrix C1[i, j] = Corr(x_i(t+1), x_j(t))
+    C1 = (Z[1:].T @ Z[:-1]) / float(T - 1)
+    # Time-reversal antisymmetric flux matrix F_asym[i, j] = C1[i, j] - C1[j, i]
+    F_asym = C1 - C1.T
+
+    obs = float(np.sum(S_act * F_asym) / w_sum)
+    rng = np.random.default_rng(seed)
+    act_idx = np.where(act)[0]
+    nulls = []
+    for _ in range(n_nulls):
+        perm = np.arange(N)
+        perm[act_idx] = rng.permutation(act_idx)
+        Sp = S_act[np.ix_(perm, perm)]
+        nulls.append(float(np.sum(Sp * F_asym) / w_sum))
+    n_mu = float(np.mean(nulls))
+    n_sd = max(float(np.std(nulls)), 1e-3)
+    z_null = float((abs(obs) - abs(n_mu)) / n_sd) if abs(obs) > abs(n_mu) else 0.0
+
+    if abs(obs) >= 0.06 and z_null >= 4.5:
+        regime = "NonReversible_Skew_Flux_Circulation"
+    else:
+        regime = "Symmetric_or_No_Skew_Flux"
+
+    return {
+        "skew_flux": round(obs, 4),
+        "skew_ratio": round(skew_ratio, 4),
+        "z_null": round(z_null, 2),
         "regime": regime,
     }

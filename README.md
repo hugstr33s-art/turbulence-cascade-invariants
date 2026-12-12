@@ -170,3 +170,22 @@ python3 audits/pass128_v5_upgrade_and_round5_redteam.py
 - **Passes 130–132 (Sense #23 + 82/82 Red-Team + Falsification #14):** Added `sense_operator_trajectory_alignment` (Sense #23, `dt`-invariant innovation regression), zero-cost Henrici pseudospectral masking guard in Sense #19, outlier-robust MAD `sense_null_falsifier`, and corner-gap-aware `sense_berry_holonomy`. Verify locally via `python3 audits/pass130_blindspot_hardening_and_round6_redteam.py` and `python3 audits/pass132_sense23_redteam_public.py`.
 
 - **Passes 133–135 (Senses #24–#26 + 82/82 Red-Team + Falsification #15):** Added multi-lag delay discovery to Sense #23, aperiodic streaming tipping-point detector with Hann-windowed sub-bin harmonic OLS stripping (Sense #24, lifting oscillatory-masked 30-seed recall from 0% to 90% at 0/30 FP), non-parametric spiking cross-layer coupling (Sense #25), and multiscale renormalization coherence (Sense #26). Verify locally via `python3 audits/pass133_three_missing_puzzle_pieces.py` and `python3 audits/pass135_falsification15_close_and_30seed_stress.py`.
+
+## Passes 136–145: 52 Hardened Native Operator Senses (210/210 Red-Team PASS)
+
+`audits/operator_senses_v5.py` has expanded from 26 to **52 scale-invariant, null-falsified operator senses** with **`210/210` cumulative adversarial red-team PASS** across Rounds 1–19 and **`0/20` white-noise / `0/20` stationary AR(1) false positives**. Highlights of Senses `#27–#52`:
+
+- **Nonlinear, Non-Markovian & Multi-Scale Coupling (`#27–#45`):** Heavy-tail impulse shock guard (`#27`), sliding-window mid-flight operator break (`#28`), bistable regime switching (`#29`), state-dependent multiplicative gating (`#30`), hidden dynamical confounder residual audit (`#31`), volatility spillover (`#32`), micro-scale-normalized multi-hop powers (`#33`), localized node anomaly (`#34`, 1st & 2nd order), long-range memory tail (`#35`), burst-gated coupling (`#36`), Hilbert amplitude-envelope coupling (`#37`), 2nd-order wave/inertial acceleration (`#38`), spatial community decoupling (`#39`), rectified threshold kink (`#40`), nonlinear advection & biharmonic PDE (`#41`), Kuramoto phase synchronization (`#42`), multi-invariant conservation & symplectic leak detection (`#43`, with flatline guard), heterogeneous per-edge delay spectra (`#44`), and higher-order 3-body hypergraph interactions (`#45`, including extreme 2-bit quantized telemetry at `+28.7σ`).
+- **Basis-Invariant, Compressed, Chimera, Volterra & Skew-Flux Senses (`#46–#52`):**
+  - **`#46` (`sense_basis_invariant_spectral_equivalence`):** Covariance-whitened DMD with exact Wasserstein-2 optimal eigenvalue matching (`linear_sum_assignment`) and per-family null testing—recovers operator equivalence under arbitrary invertible non-orthogonal $GL(N)$ basis mixing $Y = X A^T$ ($\kappa=15$, `dist = 0.0456, z = +8.40σ`).
+  - **`#47` (`sense_takens_hankel_compressed_dmd`):** 2-stage residualized Takens Block-Hankel DMD detecting hidden latent manifolds from 50%-compressed projections (`+40.1σ`).
+  - **`#48` & `#50` (`sense_chimera_multiphysics_localization`, `sense_chimera_3body_hypergraph_localization`):** Vectorized per-node 2-means chimera partitioning localizing embedded wave (`+20.0σ`) and 3-body hypergraph (`31/36` accuracy, `+8.56σ`) subnetworks inside multi-physics chimeras with `0` FP on uniform networks.
+  - **`#49` (`sense_graph_spatial_moran_coherence`):** Sub-millisecond Graph Moran's I spatial edge-correlation sense detecting weak diffusion masked by hidden nonlinear reactions (Spatial Lotka-Volterra `+4.85σ`) and antiferromagnetic repulsion (`-9.65σ`).
+  - **`#51` (`sense_fractional_volterra_memory_kernel`):** Gram-cached power-law Volterra memory kernel ($t^{-lpha}$ spread over 25 lags, `+7.37σ` beyond AR(2)+Markov-1).
+  - **`#52` (`sense_skew_antisymmetric_flux_circulation`):** Time-reversal asymmetry flux aligned with $S = rac{1}{2}(P - P^T)$ separating non-reversible skew-symmetric circulation (Cayley food-web `+9.08σ`, 2D chiral wind `+19.28σ`) from reversible symmetric operators (`0.03 ms` early-exit).
+
+Run the zero-HPC standalone verification suite (`< 0.3s`):
+```bash
+python3 audits/pass136_145_senses27_to_52_public_verification.py
+```
+
