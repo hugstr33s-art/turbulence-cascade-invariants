@@ -51,3 +51,8 @@ Created collaboratively by **Christopher Daniel Kelley** (research direction, fr
 ## License
 
 MIT License — see [LICENSE](LICENSE).
+
+## Companion Zero-HPC Labs
+
+- **[yang-mills-lattice-invariants](https://github.com/hugstr33s-art/yang-mills-lattice-invariants)** ([DOI: 10.5281/zenodo.25108949](https://doi.org/10.5281/zenodo.25108949)) — Pure-NumPy/SciPy 3D & 4D SU(N) lattice Yang–Mills laboratory (zero-gauge-fixing Casimir ratio $R_{\text{Cas}}$, Brown–Woch over-relaxation, finite-$T$ deconfinement split, center vortices, Dyson RMT, and topology).
+- **[neumann-weil-lift](https://github.com/hugstr33s-art/neumann-weil-lift)** ([DOI: 10.5281/zenodo.25108871](https://doi.org/10.5281/zenodo.25108871)) — Uncapped Neumann Laplacian spectral lift & Rank-Deflated Chebyshev–Weil matrix pencil for $L$-function zeros and elliptic-curve BSD ranks (up to Rank 4) directly from finite prime tables.
