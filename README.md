@@ -94,8 +94,17 @@ Reproducible zero-HPC audit scripts for Passes 91–100 are bundled in [`audits/
 - **3D ($32^3$) & 4D ($12^4$) Shear-Halo Universality (`audits/pass101_halo_nucleation_and_gauge_vortices.py`):** Scaling Taylor–Green 3D NS to $32^3$ ($
 u=0.010$) shows topological loops nucleating in the **non-normal shear halo** (`b1 = 8 -> 16`, $3.2	imes$ above null at $t=1.20$) while $|\omega|$ tube cores still have `b1 = 0` until $t=1.80$. In 4D NS ($12^4$), the 4D non-normal shear halo stretches at `+0.110 -> +0.619` ($6.3	imes$ stronger than 4D cores at $t=1.20$), confirming $d$-dimensional universality.
 - **Isotropic Random-Phase Stress Test (`audits/pass102_adversarial_log_su3_and_isotropic_halo.py`, 2 Seeds, Zero Symmetry):** Initializing $32^3$ 3D NS from unstructured isotropic Gaussian Fourier modes ($1 \le |k| \le 3.5$) removes the Taylor–Green negative early core stretch (proving that early core compression was symmetry-specific) while **confirming both universal Shear-Halo laws on both seeds**:
-  - The Non-Normal Shear Halo (`NN = 0.75–0.82`) beats Tube Cores (`NN = 0.30–0.52`) in vortex stretching by **$1.47	imes$–$2.34	imes$** at every timestep and **peaks $0.60$–$0.90$ time units before global enstrophy peaks** (`+1.038` at $t=0.60$ vs. $\langle|\omega|^2angle$ peak at $t=1.50$).
+  - The Non-Normal Shear Halo (`NN = 0.75–0.82`) beats Tube Cores (`NN = 0.30–0.52`) in vortex stretching by **$1.47	imes$–$2.34	imes$** at every timestep and **peaks $0.60$–$0.90$ time units before global enstrophy peaks** (`+1.038` at $t=0.60$ vs. $\langle|\omega|^2
+angle$ peak at $t=1.50$).
   - At volume-matched top-6%, the Shear Halo generates **$1.5	imes$–$3.3	imes$ more Betti-1 loops than vorticity cores** (`b1 = 55` vs. `8` null [$6.9	imes$] on Seed 701; `b1 = 66` vs. `17` null [$3.9	imes$] on Seed 702).
+
+## Pass 103: A Priori SGS Closure Benchmark & Schur Anatomy of the Subgrid Stress Tensor
+
+- **Filtered DNS Cascade Location (`audits/pass103_shear_halo_sgs_closure.py`, 3-Seed Isotropic $32^3$ DNS):** Exact subgrid energy transfer $\Pi_{\text{DNS}} = -\tau_{ij}^d \bar{S}_{ij}$ (~20% backscatter) dissipates **$1.89\times$–$2.05\times$ faster inside the Non-Normal Shear Halo** (`0.1483` at $k_c=6$, `0.1358` at $k_c=8$) than inside $|\omega|$ Tube Cores (`0.0724` / `0.0718`) and **$6\times$–$7\times$ faster than bulk**.
+- **Scalar Eddy-Viscosity Benchmark (Honest Result):** Pure scalar `ShearHalo ||T||` (`r(Pi) = +0.7236 / +0.7666`) outperforms Vorticity (`+0.6882 / +0.7303`) and WALE (`+0.3088 / +0.3304`), but does **not** beat classic Smagorinsky `|S|` (`+0.8047 / +0.8410`) inside a scalar $-2\nu_t\bar{S}$ ansatz (all scalar models plateau at $r(\tau) \approx 0.25$).
+- **Schur Decomposition of Exact Clark/Gradient Stress ($\bar{A}\bar{A}^\dagger = U(DD^\dagger + TT^\dagger + DT^\dagger + TD^\dagger)U^\dagger$):**
+  - **Pure Non-Normal Shear ($TT^\dagger$):** Captures **`r(tau) = +0.8137` ($k_c=6$) to `+0.8372` ($k_c=8$)** and `r(Pi) = +0.6413 / +0.6838`—nearly **$2\times$ the tensor accuracy** of the Normal eigenvalue block $DD^\dagger$ (`r(tau) = +0.4683 / +0.4806`, `r(Pi) = +0.6503 / +0.6742`).
+  - **Normal–Shear Cross-Term ($DT^\dagger + TD^\dagger$):** Carries **`r(tau) = +0.6436 / +0.6515`** of the exact subgrid stress tensor geometry with **zero net energy dissipation (`r(Pi) = -0.0323 / -0.0570`)**—identifying the purely reactive momentum-redistribution / backscatter channel inside the Clark model.
 
 ## Companion Zero-HPC Labs
 
