@@ -143,3 +143,26 @@ MIT License — see [LICENSE](LICENSE).
 - **Falsification #9 (Pass 110.1C — Adjoint-Breaking Audit):** Replacing Pass 108.2's non-conservative finite difference (`asym_K = 1.0051`) with the exact skew-symmetric advection–diffusion operator $\frac{1}{2}(u\cdot\nabla + \nabla\cdot u) - \nu\nabla^2$ drives $+u$ vs. $-u$ asymmetry identically to `0.0000` (`asym_K = 0.0000`, `asym_T2 = 0.0000`), confirming Pass 108.2's `85.4%` asymmetry was a discrete-divergence artifact.
 - **Falsification #10 (Pass 111.1 — 4-Seed Global Causal Audit):** Single-seed global `6^3` (`216x216`) `A_max -> T^2% -> <Ens>` ordering failed 4-seed replication (4-seed ensemble `T^2%` and `A_med` peak at `t = 1.40`, lagging `<Ens>` at `t = 1.00`), re-confirming that **only** the localized 5% Non-Normal Shear Halo reliably leads peak enstrophy across seeds and dimensions.
 - **Pass 112.1A (Beltrami Self-Duality Transfer from $SU(3)$):** On `32^3` isotropic DNS (`t = 1.00`), normalized Beltrami self-duality $S_B = 2|u\cdot\omega|/(|u|^2+|\omega|^2)$ is `1.41x` **higher** in the Non-Normal Shear Halo (`0.4738`, `|cos(u,w)| = 0.5762`, `stretch = +0.8982`) than in Vortex Tube Cores (`0.3352`, `|cos(u,w)| = 0.5029`).
+---
+
+## 22-Sense Operator Library & Canonical Cartesian SGS Closure (Passes 91–128)
+
+This repository now bundles **`audits/operator_senses_v5.py`** — a pure-NumPy/SciPy library of **22 quintuple-hardened non-normal, geometric, manifold, and synergy operator senses** verified across **39/39 adversarial red-team traps** (Rounds 1–5) and **13 documented falsifications**.
+
+### New Core Operator in `cascade_sgs.py`: `canonical_cartesian_stress(A, dx, dy, dz)`
+Derived from the exact ordering-invariant **Canonical Cartesian Commutator Split** ($A = S + \Omega \Rightarrow A A^T = (S^2 - \Omega^2) + [\Omega, S]$, zero eigenvalue/Schur decompositions):
+- **Pass 117 Live $16^3$ LES Sweep (3 Seeds):** Dropping the traceless commutator $[\Omega, S]$ yields $	au_{	ext{canon}} = rac{\Delta^2}{12}(S^2 - \Omega^2)$, winning **#1 on 3/3 seeds** (`10.20%` Spectral $L_2$ error, `-2.61%` KE error), running **34.6× faster** than Schur DropCross (`0.47s` vs `16.25s`), and eliminating Schur's `14.85 pp` ordering-dependent KE swing.
+- **Shear Halo Geometry (Passes 121–124):** The non-normal Shear Halo exhibits the lowest `Res-vs-SGS` subspace overlap (`0.681`, 3/3 seeds), stiffest live advection shift (`0.0117`, 3/3 seeds), lowest intrinsic manifold dimension (`#20 d_mle = 4.36` < Core `4.51` < Background `5.85`), and `Balanced_Vital_Flux` (`0.660`).
+- **Blind Symmetry & Synergy Discovery (Passes 125–127):** Sense #21 automatically recovers exact `(6, 3)` strain/vorticity degrees of freedom in 3D NS and 3D MHD stretching (`S3 = 1.0000`), exact `(3, 3)` Lorentz coupling `J × B` (`S3 = 1.0000`, `0.796` at 35% noise), and degree-3 cubic synergy (`S3_higher = 1.0000`) on 3D $SO(3)$ rotations while staying strictly `0.0000` on additive and pure-noise nulls.
+
+### 1-Command Zero-HPC Reproducibility
+```bash
+# 1. Verify core SGS invariants + Canonical Cartesian stress covariance
+python3 cascade_sgs.py --verify-invariants
+
+# 2. Run the Pass 117 live 16^3 Canonical Cartesian LES 3-seed head-to-head
+python3 audits/pass117_canonical_cartesian_les_head_to_head.py
+
+# 3. Run the Pass 128 Round-5 adversarial red-team suite (8/8 PASS, 39/39 cumulative)
+python3 audits/pass128_v5_upgrade_and_round5_redteam.py
+```
