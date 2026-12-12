@@ -112,6 +112,13 @@ angle$ peak at $t=1.50$).
   - **Schur-Filtered Clark (`DD^H + TT^H`, dropping the energy-neutral `DT^H + TD^H` cross-term):** **Lowest spectral $L_2$ error (`10.61%`)** and tightest high-$k$ control (`1.280×`) of all 5 models (`KE_err = -1.46%`), outperforming Classic Clark (`11.13%`), No-Model ILES (`16.75%`), and Smagorinsky (`22.56%`, `-21.53%` over-damping).
   - **Pure-Shear Clark (`TT^H` only):** Even throwing away both normal eigenvalues $D$ and the cross-term achieves `12.92%` spectral error (`KE_err = +1.77%`), beating both Smagorinsky and No-Model ILES.
 
+## Pass 107: Backscatter Schur Mechanism & Unified Six-Domain Operator Atlas
+
+- **Backscatter Solved (`audits/pass107_unified_atlas_backscatter_and_weil_scaling.py`, Isotropic $32^3$ DNS, `22.7%` backscatter):**
+  - The traceless Cross-Term $DT^\dagger + TD^\dagger$ is **not** a backscatter or helicity carrier (`51.2%` sign capture, $r = -0.076$ inside backscatter, $r = -0.079$ inside forward, $r = +0.048$ with helicity)—explaining why dropping it improved live `16³` LES accuracy in Pass 104.
+  - **Pure Non-Normal Shear ($TT^\dagger$)** drives **both** directions: $1.59\times$ larger than $DD^\dagger$ in forward cascade (`+1.233` vs. `+0.776`) and **$2.38\times$ larger in backscatter (`-0.394` vs. `-0.166`, capturing `71.4%` of all backscatter signs)**.
+- **Unified Six-Domain Operator Atlas:** Placing all 6 domains on one calibrated 5-axis coordinate space (`[T²%, Cross/G, K_p90, A_max, N·IPR]`, Effective Dim = `2.68 / 5`) places **`3D NS Shear Halo` $\leftrightarrow$ `Dirichlet Weil / GUE`** as mutual #1 cross-domain nearest neighbors (`d = 0.82`).
+
 ## Companion Zero-HPC Labs
 
 - **[yang-mills-lattice-invariants](https://github.com/hugstr33s-art/yang-mills-lattice-invariants)** ([DOI: 10.5281/zenodo.25108949](https://doi.org/10.5281/zenodo.25108949)) — Pure-NumPy/SciPy 3D & 4D SU(N) lattice Yang–Mills laboratory (zero-gauge-fixing Casimir ratio $R_{\text{Cas}}$, Brown–Woch over-relaxation, finite-$T$ deconfinement split, center vortices, Dyson RMT, and topology).
