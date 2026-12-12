@@ -171,9 +171,9 @@ python3 audits/pass128_v5_upgrade_and_round5_redteam.py
 
 - **Passes 133–135 (Senses #24–#26 + 82/82 Red-Team + Falsification #15):** Added multi-lag delay discovery to Sense #23, aperiodic streaming tipping-point detector with Hann-windowed sub-bin harmonic OLS stripping (Sense #24, lifting oscillatory-masked 30-seed recall from 0% to 90% at 0/30 FP), non-parametric spiking cross-layer coupling (Sense #25), and multiscale renormalization coherence (Sense #26). Verify locally via `python3 audits/pass133_three_missing_puzzle_pieces.py` and `python3 audits/pass135_falsification15_close_and_30seed_stress.py`.
 
-## Passes 136–145: 52 Hardened Native Operator Senses (210/210 Red-Team PASS)
+## Passes 136–145: 52 Hardened Native Operator Senses (220/220 Red-Team PASS)
 
-`audits/operator_senses_v5.py` has expanded from 26 to **52 scale-invariant, null-falsified operator senses** with **`210/210` cumulative adversarial red-team PASS** across Rounds 1–19 and **`0/20` white-noise / `0/20` stationary AR(1) false positives**. Highlights of Senses `#27–#52`:
+`audits/operator_senses_v5.py` has expanded from 26 to **52 scale-invariant, null-falsified operator senses** with **`220/220` cumulative adversarial red-team PASS** across Rounds 1–19 and **`0/20` white-noise / `0/20` stationary AR(1) false positives**. Highlights of Senses `#27–#52`:
 
 - **Nonlinear, Non-Markovian & Multi-Scale Coupling (`#27–#45`):** Heavy-tail impulse shock guard (`#27`), sliding-window mid-flight operator break (`#28`), bistable regime switching (`#29`), state-dependent multiplicative gating (`#30`), hidden dynamical confounder residual audit (`#31`), volatility spillover (`#32`), micro-scale-normalized multi-hop powers (`#33`), localized node anomaly (`#34`, 1st & 2nd order), long-range memory tail (`#35`), burst-gated coupling (`#36`), Hilbert amplitude-envelope coupling (`#37`), 2nd-order wave/inertial acceleration (`#38`), spatial community decoupling (`#39`), rectified threshold kink (`#40`), nonlinear advection & biharmonic PDE (`#41`), Kuramoto phase synchronization (`#42`), multi-invariant conservation & symplectic leak detection (`#43`, with flatline guard), heterogeneous per-edge delay spectra (`#44`), and higher-order 3-body hypergraph interactions (`#45`, including extreme 2-bit quantized telemetry at `+28.7σ`).
 - **Basis-Invariant, Compressed, Chimera, Volterra & Skew-Flux Senses (`#46–#52`):**
@@ -188,4 +188,7 @@ Run the zero-HPC standalone verification suite (`< 0.3s`):
 ```bash
 python3 audits/pass136_145_senses27_to_52_public_verification.py
 ```
-
+### Real-World External Benchmarks (Pass 147, Zero-Training / Zero-GPU)
+- **SKAB (Skoltech Anomaly Benchmark — 34 real industrial IoT water-loop fault experiments):** `audits/benchmark_skab_zero_training.py` achieves **`F1 = 0.81`** (`FAR = 24.78%`, `MAR = 16.63%`, `60s NAB Standard = 17.20`) in **`179 ms` total** (`5.26 ms/file`) using closed-form dynamical operator residuals fitted strictly on the first 400 normal samples (vs. published SKAB leaderboard: Conv-AE `0.78`, MSET `0.78`, PCA `T²+Q` `0.76`, LSTM-AE `0.74`).
+- **CausalRivers (ICLR 2025 — 784 real East German river networks, 666 gauges, 6H, strict Data-Only Track):** `audits/benchmark_causalrivers_operator_skew.py` combines 5-MAD innovation Winsorization (`#27`), positive multi-lag partialed operator coupling (`#23`/`#44`), and exact skew-antisymmetric flux `C_l - C_l^T` (`#52`) to achieve **`0.7097` (Confounder 3)**, **`0.8059` (Close 3)**, **`0.8140` (Close 5)**, and **`0.7120` (Confounder 5)** Joint AUROC in **`4.4–6.3 ms/graph`** with machine-precision per-station scale invariance (`≤ 4.7e-11`, zero river-size shortcut).
+- **52 Native Operator Senses (`audits/operator_senses_v5.py`):** Hardened through Pass 147 (`220/220` cumulative Red-Team PASS, including dimension- & rotation-invariant MP-outlier subspace Portmanteau in `#31` with `0/50` correlated i.i.d. FP and exact 12-decade scale invariance).

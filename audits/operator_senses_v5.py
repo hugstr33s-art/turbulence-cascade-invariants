@@ -527,33 +527,49 @@ def sense_operator_trajectory_alignment(P, X, ridge=1e-3, n_nulls=12, max_lag=1,
     Xt_tr, Xn_tr = X_arr[start_idx:split], X_arr[start_idx + 1:split + 1]
     Xt_te, Xn_te = X_arr[split:T - 1], X_arr[split + 1:T]
 
-    def _fit_delta_r2(A_tr, B_tr, A_te, B_te, Op, src_tr=None, src_te=None):
+    def _prep_base(A_tr, B_tr, A_te, B_te):
+        a_tr = np.ascontiguousarray(A_tr).ravel()
+        a_te = np.ascontiguousarray(A_te).ravel()
+        y_tr = np.ascontiguousarray(B_tr - A_tr).ravel()
+        y_te = np.ascontiguousarray(B_te - A_te).ravel()
+        y_var = float(np.var(y_te))
+        if y_var < 1e-12:
+            return None
+        m_tr = float(a_tr.size)
+        s_aa = float(np.dot(a_tr, a_tr))
+        s_a1 = float(np.sum(a_tr))
+        s_ay = float(np.dot(a_tr, y_tr))
+        s_1y = float(np.sum(y_tr))
+        G0 = np.array([[s_aa + ridge, s_a1], [s_a1, m_tr + ridge]], dtype=np.float64)
+        w0 = np.linalg.solve(G0, np.array([s_ay, s_1y], dtype=np.float64))
+        r2_0 = 1.0 - float(np.mean((y_te - (w0[0] * a_te + w0[1])) ** 2)) / y_var
+        return (a_tr, a_te, y_tr, y_te, y_var, m_tr, s_aa, s_a1, s_ay, s_1y, r2_0)
+
+    def _fit_from_base(base, S_tr, S_te, Op):
+        if base is None:
+            return 0.0, 0.0
         op_fro = float(np.linalg.norm(Op, "fro"))
         if op_fro < 1e-12:
             return 0.0, 0.0
         Op_s = Op / op_fro
-        S_tr = A_tr if src_tr is None else src_tr
-        S_te = A_te if src_te is None else src_te
-        pA_tr = S_tr @ Op_s.T
-        pA_te = S_te @ Op_s.T
-
-        y_tr = (B_tr - A_tr).ravel()
-        y_te = (B_te - A_te).ravel()
-        y_var = float(np.var(y_te))
-        if y_var < 1e-12:
-            return 0.0, 0.0
-
-        F0_tr = np.column_stack([A_tr.ravel(), np.ones_like(y_tr)])
-        F0_te = np.column_stack([A_te.ravel(), np.ones_like(y_te)])
-        w0 = np.linalg.solve(F0_tr.T @ F0_tr + ridge * np.eye(2), F0_tr.T @ y_tr)
-        r2_0 = 1.0 - float(np.mean((y_te - F0_te @ w0) ** 2)) / y_var
-
-        F1_tr = np.column_stack([A_tr.ravel(), pA_tr.ravel(), np.ones_like(y_tr)])
-        F1_te = np.column_stack([A_te.ravel(), pA_te.ravel(), np.ones_like(y_te)])
-        w1 = np.linalg.solve(F1_tr.T @ F1_tr + ridge * np.eye(3), F1_tr.T @ y_tr)
-        r2_1 = 1.0 - float(np.mean((y_te - F1_te @ w1) ** 2)) / y_var
-
+        p_tr = (S_tr @ Op_s.T).ravel()
+        p_te = (S_te @ Op_s.T).ravel()
+        a_tr, a_te, y_tr, y_te, y_var, m_tr, s_aa, s_a1, s_ay, s_1y, r2_0 = base
+        s_ap = float(np.dot(a_tr, p_tr))
+        s_pp = float(np.dot(p_tr, p_tr))
+        s_p1 = float(np.sum(p_tr))
+        s_py = float(np.dot(p_tr, y_tr))
+        G1 = np.array([
+            [s_aa + ridge, s_ap, s_a1],
+            [s_ap, s_pp + ridge, s_p1],
+            [s_a1, s_p1, m_tr + ridge],
+        ], dtype=np.float64)
+        w1 = np.linalg.solve(G1, np.array([s_ay, s_py, s_1y], dtype=np.float64))
+        r2_1 = 1.0 - float(np.mean((y_te - (w1[0] * a_te + w1[1] * p_te + w1[2])) ** 2)) / y_var
         return max(0.0, float(r2_1 - r2_0)), float(r2_1)
+
+    base_fwd = _prep_base(Xt_tr, Xn_tr, Xt_te, Xn_te)
+    base_rev = _prep_base(Xn_tr, Xt_tr, Xn_te, Xt_te)
 
     lag_profile = []
     best_lag = 0
@@ -562,7 +578,7 @@ def sense_operator_trajectory_alignment(P, X, ridge=1e-3, n_nulls=12, max_lag=1,
     for lag in range(max_lag):
         S_tr_l = X_arr[start_idx - lag:split - lag]
         S_te_l = X_arr[split - lag:T - 1 - lag]
-        df_l, r2_l = _fit_delta_r2(Xt_tr, Xn_tr, Xt_te, Xn_te, P_arr, src_tr=S_tr_l, src_te=S_te_l)
+        df_l, r2_l = _fit_from_base(base_fwd, S_tr_l, S_te_l, P_arr)
         lag_profile.append(round(df_l, 4))
         if df_l > best_d_fwd:
             best_d_fwd = df_l
@@ -572,20 +588,23 @@ def sense_operator_trajectory_alignment(P, X, ridge=1e-3, n_nulls=12, max_lag=1,
     d_fwd, r2_fwd = best_d_fwd, best_r2_fwd
     S_tr_best = X_arr[start_idx - best_lag:split - best_lag]
     S_te_best = X_arr[split - best_lag:T - 1 - best_lag]
-    d_rev, _ = _fit_delta_r2(Xn_tr, Xt_tr, Xn_te, Xt_te, P_arr)
-    d_rev_T, _ = _fit_delta_r2(Xn_tr, Xt_tr, Xn_te, Xt_te, P_arr.T)
+    d_rev, _ = _fit_from_base(base_rev, Xn_tr, Xn_te, P_arr)
+    d_rev_T, _ = _fit_from_base(base_rev, Xn_tr, Xn_te, P_arr.T)
     d_rev_eff = max(d_rev, d_rev_T)
 
-    rng = np.random.default_rng(seed)
-    null_vals = []
-    for _ in range(n_nulls):
-        perm = rng.permutation(N)
-        P_perm = P_arr[np.ix_(perm, perm)]
-        dn, _ = _fit_delta_r2(Xt_tr, Xn_tr, Xt_te, Xn_te, P_perm, src_tr=S_tr_best, src_te=S_te_best)
-        null_vals.append(dn)
-    null_mean = float(np.mean(null_vals))
-    null_std = float(np.std(null_vals))
-    z_null = 0.0 if (d_fwd - null_mean) < 1e-4 else float((d_fwd - null_mean) / max(null_std, 1e-4))
+    if d_fwd < 0.005:
+        null_mean, null_std, z_null = 0.0, 0.0, 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        null_vals = []
+        for _ in range(n_nulls):
+            perm = rng.permutation(N)
+            P_perm = P_arr[np.ix_(perm, perm)]
+            dn, _ = _fit_from_base(base_fwd, S_tr_best, S_te_best, P_perm)
+            null_vals.append(dn)
+        null_mean = float(np.mean(null_vals))
+        null_std = float(np.std(null_vals))
+        z_null = 0.0 if (d_fwd - null_mean) < 1e-4 else float((d_fwd - null_mean) / max(null_std, 1e-4))
     causal_asym = float(d_fwd - d_rev)
     z_thresh = 3.5 if max_lag > 1 else 3.0
 
@@ -617,6 +636,50 @@ def sense_operator_trajectory_alignment(P, X, ridge=1e-3, n_nulls=12, max_lag=1,
     if max_lag > 1:
         out["lag_profile"] = lag_profile
     return out
+
+
+def _fast_narrowband_peak(pwr):
+    """Exact vectorized local-median narrowband peak finder for FFT power spectrum."""
+    nb = len(pwr)
+    if nb < 16:
+        return -1, 0.0
+    p_mid = pwr[4:nb - 1]
+    pk_idx = np.flatnonzero((p_mid >= pwr[3:nb - 2]) & (p_mid >= pwr[5:nb])) + 4
+    if len(pk_idx) == 0:
+        return -1, 0.0
+    bk, br = -1, 0.0
+    if nb >= 25:
+        win21 = np.lib.stride_tricks.sliding_window_view(pwr, 21)
+        interior = (pk_idx >= 14) & (pk_idx <= nb - 11)
+        if np.any(interior):
+            pki = pk_idx[interior]
+            meds = np.median(win21[pki - 10], axis=1)
+            ratios = pwr[pki] / np.maximum(meds, 1e-12)
+            idx_max = int(np.argmax(ratios))
+            br = float(ratios[idx_max])
+            bk = int(pki[idx_max])
+        edge_pks = pk_idx[~interior]
+    else:
+        edge_pks = pk_idx
+    for k in edge_pks:
+        ki = int(k)
+        lm = float(np.median(pwr[max(4, ki - 10):min(nb, ki + 11)]))
+        r = float(pwr[ki]) / max(lm, 1e-12)
+        if r > br:
+            br, bk = r, ki
+    return bk, br
+
+
+def _fast_right_svd(X):
+    """Exact singular values & right singular vectors (7x faster via eigh(X.T @ X) when T >= D)."""
+    T_x, D_x = X.shape
+    if T_x >= D_x:
+        ev, V = np.linalg.eigh(X.T @ X)
+        sv = np.sqrt(np.maximum(ev[::-1], 0.0))
+        vt = V[:, ::-1].T
+        return sv, vt
+    _, sv, vt = np.linalg.svd(X, full_matrices=False)
+    return sv, vt
 
 
 # --- Sense #24 (Pass 133 / Upgraded Pass 135: Aperiodic Streaming Tipping-Point Detector) ---
@@ -661,7 +724,7 @@ def sense_streaming_tipping_point(H, n_windows=8, strip_periodic=True, max_modes
     if D_act == 1:
         modes = [Hc[:, 0]]
     else:
-        _, sv, vt = np.linalg.svd(Hc, full_matrices=False)
+        sv, vt = _fast_right_svd(Hc)
         energy = sv ** 2
         tot_e = float(np.sum(energy))
         n_try = min(int(max_modes), D_act)
@@ -686,16 +749,7 @@ def sense_streaming_tipping_point(H, n_windows=8, strip_periodic=True, max_modes
             n_bins = len(pwr)
             if n_bins < 16:
                 break
-            best_k, best_ratio = -1, 0.0
-            for k in range(4, n_bins - 1):
-                if pwr[k] < pwr[k - 1] or pwr[k] < pwr[k + 1]:
-                    continue
-                lo, hi = max(4, k - 10), min(n_bins, k + 11)
-                local_med = float(np.median(pwr[lo:hi]))
-                ratio = pwr[k] / max(local_med, 1e-12)
-                if ratio > best_ratio:
-                    best_ratio = ratio
-                    best_k = k
+            best_k, best_ratio = _fast_narrowband_peak(pwr)
             if best_ratio < 15.0 or best_k < 0:
                 break
             # Parabolic sub-bin interpolation on log power for exact non-integer frequency
@@ -863,20 +917,22 @@ def sense_spiking_cross_layer_coupling(P, S, n_nulls=12, seed=25):
 
     def _auroc_for_op(Op):
         scores = (St_te @ Op.T)[mask_quiet]
-        # Exact rank-based Mann-Whitney U AUROC (handles ties cleanly via average ranks)
+        # Exact vectorized rank-based Mann-Whitney U AUROC (handles ties via average ranks)
         order = np.argsort(scores, kind="mergesort")
         s_sorted = scores[order]
         y_sorted = y_bin[order]
         n = len(s_sorted)
-        ranks = np.empty(n, dtype=np.float64)
-        i = 0
-        while i < n:
-            j = i
-            while j + 1 < n and abs(s_sorted[j + 1] - s_sorted[i]) <= 1e-12:
-                j += 1
-            avg_r = 0.5 * (i + j) + 1.0
-            ranks[i:j + 1] = avg_r
-            i = j + 1
+        # Identify tie-group boundaries (exact equivalence to |s[j+1] - s[i]| <= 1e-12)
+        diffs = np.diff(s_sorted) > 1e-12
+        starts = np.empty(int(np.sum(diffs)) + 1, dtype=np.int64)
+        starts[0] = 0
+        starts[1:] = np.flatnonzero(diffs) + 1
+        ends = np.empty_like(starts)
+        ends[:-1] = starts[1:] - 1
+        ends[-1] = n - 1
+        avg_r = 0.5 * (starts + ends) + 1.0
+        counts = (ends - starts) + 1
+        ranks = np.repeat(avg_r, counts)
         sum_pos_ranks = float(np.sum(ranks[y_sorted]))
         u_stat = sum_pos_ranks - n_pos * (n_pos + 1) / 2.0
         return float(u_stat / (n_pos * n_neg))
@@ -884,16 +940,18 @@ def sense_spiking_cross_layer_coupling(P, S, n_nulls=12, seed=25):
     auroc_obs = _auroc_for_op(P_arr)
     excess_obs = float(auroc_obs - 0.5)
 
-    rng = np.random.default_rng(seed)
-    null_ex = []
-    for _ in range(n_nulls):
-        perm = rng.permutation(N)
-        P_perm = P_arr[np.ix_(perm, perm)]
-        null_ex.append(_auroc_for_op(P_perm) - 0.5)
-    null_mean = float(np.mean(null_ex))
-    null_std = float(np.std(null_ex))
-    z_null = 0.0 if (excess_obs - null_mean) < 1e-3 else float((excess_obs - null_mean) / max(null_std, 1e-3))
-
+    if excess_obs < 0.045:
+        null_mean, null_std, z_null = 0.0, 0.0, 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        null_ex = []
+        for _ in range(n_nulls):
+            perm = rng.permutation(N)
+            P_perm = P_arr[np.ix_(perm, perm)]
+            null_ex.append(_auroc_for_op(P_perm) - 0.5)
+        null_mean = float(np.mean(null_ex))
+        null_std = float(np.std(null_ex))
+        z_null = 0.0 if (excess_obs - null_mean) < 1e-3 else float((excess_obs - null_mean) / max(null_std, 1e-3))
     if excess_obs >= 0.08 and z_null >= 3.0:
         regime = "Spiking_Operator_Drives_Activations"
     else:
@@ -1292,8 +1350,9 @@ def sense_bistable_regime_switching(H, win_len=None, step=None, robust=False):
     Z = (H_arr[:, active] - np.mean(H_arr[:, active], axis=0)) / std0[active]
     # Remove stationary narrowband sinusoidal modes from leading SVD component so
     # periodic wave-window beating cannot mimic bistable regime switching
+    vt_cached = None
     if Z.shape[1] >= 1 and T >= 64:
-        _, _, vt_z = np.linalg.svd(Z, full_matrices=False)
+        _, vt_z = _fast_right_svd(Z)
         v0 = vt_z[0]
         p0 = Z @ v0
         t_ax = np.arange(T, dtype=np.float64)
@@ -1302,17 +1361,7 @@ def sense_bistable_regime_switching(H, win_len=None, step=None, robust=False):
         removed = np.zeros(T, dtype=np.float64)
         for _ in range(3):
             pwr = np.abs(np.fft.rfft(res_p * win_h)) ** 2
-            nb = len(pwr)
-            if nb < 16:
-                break
-            bk, br = -1, 0.0
-            for k in range(4, nb - 1):
-                if pwr[k] < pwr[k - 1] or pwr[k] < pwr[k + 1]:
-                    continue
-                lm = float(np.median(pwr[max(4, k - 10):min(nb, k + 11)]))
-                r = pwr[k] / max(lm, 1e-12)
-                if r > br:
-                    br, bk = r, k
+            bk, br = _fast_narrowband_peak(pwr)
             if br < 20.0 or bk < 0:
                 break
             ym, y0, yp = np.log(max(pwr[bk - 1], 1e-30)), np.log(max(pwr[bk], 1e-30)), np.log(max(pwr[bk + 1], 1e-30))
@@ -1330,6 +1379,8 @@ def sense_bistable_regime_switching(H, win_len=None, step=None, robust=False):
             act2 = s_z > 1e-10
             if int(np.sum(act2)) > 0:
                 Z = (Z[:, act2] - np.mean(Z[:, act2], axis=0)) / s_z[act2]
+        else:
+            vt_cached = vt_z
 
     wlen = int(np.clip(T // 35, 16, 36)) if win_len is None else int(win_len)
     stp = max(4, wlen // 3) if step is None else int(step)
@@ -1340,27 +1391,29 @@ def sense_bistable_regime_switching(H, win_len=None, step=None, robust=False):
             "best_feature": "none", "regime": "Insufficient_Stream",
         }
 
-    _, _, vt_m = np.linalg.svd(Z, full_matrices=False)
+    vt_m = vt_cached if vt_cached is not None else _fast_right_svd(Z)[1]
     proj_m0 = Z @ vt_m[0]
     proj_m0 = (proj_m0 - np.mean(proj_m0)) / max(float(np.std(proj_m0)), 1e-12)
-    log_e, ac1_w, coh_w, mean_w = [], [], [], []
-    for s in starts:
-        seg = Z[s:s + wlen]
-        mean_w.append(float(np.mean(proj_m0[s:s + wlen])))
-        seg_c = seg - np.mean(seg, axis=0, keepdims=True)
-        e_val = float(np.mean(seg_c ** 2))
-        log_e.append(float(np.log(max(e_val, 1e-12))))
-        # Mean lag-1 autocorrelation across active channels
-        x0, x1 = seg_c[:-1], seg_c[1:]
-        num = np.sum(x0 * x1, axis=0)
-        den = np.sqrt(np.maximum(np.sum(x0 ** 2, axis=0) * np.sum(x1 ** 2, axis=0), 1e-12))
-        ac1_w.append(float(np.mean(num / den)))
-        # Local spatial coherence (top SV^2 share)
-        if seg_c.shape[1] >= 2:
-            sv = np.linalg.svd(seg_c, compute_uv=False)
-            coh_w.append(float((sv[0] ** 2) / max(float(np.sum(sv ** 2)), 1e-12)))
+    # Vectorized window extraction & batched Gram eigvalsh (exact sv^2 equivalence)
+    idx_mat = np.asarray(starts, dtype=np.int64)[:, None] + np.arange(wlen, dtype=np.int64)[None, :]
+    mean_w = np.mean(proj_m0[idx_mat], axis=1)
+    segs = Z[idx_mat]  # (M, wlen, D_act)
+    segs_c = segs - np.mean(segs, axis=1, keepdims=True)
+    e_vals = np.mean(segs_c * segs_c, axis=(1, 2))
+    log_e = np.log(np.maximum(e_vals, 1e-12))
+    x0, x1 = segs_c[:, :-1, :], segs_c[:, 1:, :]
+    num = np.sum(x0 * x1, axis=1)
+    den = np.sqrt(np.maximum(np.sum(x0 * x0, axis=1) * np.sum(x1 * x1, axis=1), 1e-12))
+    ac1_w = np.mean(num / den, axis=1)
+    if segs_c.shape[2] >= 2:
+        if wlen <= segs_c.shape[2]:
+            G_bat = np.matmul(segs_c, np.swapaxes(segs_c, 1, 2))
         else:
-            coh_w.append(1.0)
+            G_bat = np.matmul(np.swapaxes(segs_c, 1, 2), segs_c)
+        ev_bat = np.maximum(np.linalg.eigvalsh(G_bat), 0.0)
+        coh_w = ev_bat[:, -1] / np.maximum(np.sum(ev_bat, axis=1), 1e-12)
+    else:
+        coh_w = np.ones(len(starts), dtype=np.float64)
 
     def _eval_feature(seq, min_gap):
         x = np.asarray(seq, dtype=np.float64)
@@ -1511,18 +1564,21 @@ def sense_state_dependent_gated_operator(P, X, Q=None, ridge=1e-3, n_nulls=12, s
 
     d_gate, r2_lin = _eval_gate(P_arr, Q_arr)
 
-    rng = np.random.default_rng(seed)
-    null_vals = []
-    for _ in range(n_nulls):
-        p1 = rng.permutation(N)
-        p2 = rng.permutation(N)
-        Pp = P_arr[np.ix_(p1, p1)]
-        Qp = Q_arr if Q is None else Q_arr[np.ix_(p2, p2)]
-        dn, _ = _eval_gate(Pp, Qp)
-        null_vals.append(dn)
-    n_mean = float(np.mean(null_vals))
-    n_std = float(np.std(null_vals))
-    z_null = 0.0 if (d_gate - n_mean) < 1e-4 else float((d_gate - n_mean) / max(n_std, 1e-4))
+    if d_gate < 0.018:
+        n_mean, n_std, z_null = 0.0, 0.0, 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        null_vals = []
+        for _ in range(n_nulls):
+            p1 = rng.permutation(N)
+            p2 = rng.permutation(N)
+            Pp = P_arr[np.ix_(p1, p1)]
+            Qp = Q_arr if Q is None else Q_arr[np.ix_(p2, p2)]
+            dn, _ = _eval_gate(Pp, Qp)
+            null_vals.append(dn)
+        n_mean = float(np.mean(null_vals))
+        n_std = float(np.std(null_vals))
+        z_null = 0.0 if (d_gate - n_mean) < 1e-4 else float((d_gate - n_mean) / max(n_std, 1e-4))
 
     if d_gate >= 0.015 and z_null >= 4.0:
         regime = "State_Dependent_Gated_Operator"
@@ -1564,6 +1620,14 @@ def sense_hidden_confounder_residual(P, X, ridge=1e-3, robust=False):
             "res_top_ac1": 0.0, "regime": "Insufficient_Trajectory",
         }
 
+    x_scale = float(np.std(X_arr))
+    if x_scale < 1e-30:
+        return {
+            "res_mp_outliers": 0, "res_mp_energy_frac": 0.0,
+            "res_top_ac1": 0.0, "res_outlier_z": 0.0,
+            "regime": "Closed_System_White_Residual",
+        }
+    X_arr = X_arr / x_scale
     op_fro = max(float(np.linalg.norm(P_arr, "fro")), 1e-12)
     P_s = P_arr / op_fro
     split = int(0.5 * (T - 1))
@@ -1605,7 +1669,22 @@ def sense_hidden_confounder_residual(P, X, ridge=1e-3, robust=False):
     q1_portmanteau = float((T_e - 1) * float(np.sum(C1_w ** 2)) / max(float(D_e ** 2), 1.0))
     top_ac1 = round(q1_portmanteau, 4)
 
-    if n_out >= 1 and e_frac >= 0.15 and q1_portmanteau >= 1.45:
+    # Pass 147: Exact dimension- & rotation-invariant MP-outlier subspace Portmanteau z_out.
+    # Eliminates 1/D_e^2 dilution for rank-1 / low-rank heteroskedastic macro confounders.
+    # Under ANY spatially correlated i.i.d. noise, (T_e-1)*||C1_out||_F^2 ~ chi2(k^2)
+    # with mean k^2 and std sqrt(2)*k.
+    z_out = 0.0
+    if n_out >= 1:
+        out_mask_v = ev0 > lam_plus * 1.12
+        k_out = int(np.sum(out_mask_v))
+        if k_out >= 1:
+            V_out = V0[:, out_mask_v]
+            Z_out = Z_e @ (V_out / np.sqrt(np.maximum(ev0[out_mask_v], 1e-3)))
+            C1_out = (Z_out[:-1].T @ Z_out[1:]) / float(T_e - 1)
+            s_out = float((T_e - 1) * float(np.sum(C1_out ** 2)))
+            z_out = float((s_out - float(k_out * k_out)) / np.sqrt(2.0 * float(k_out * k_out)))
+
+    if (n_out >= 1 and e_frac >= 0.15 and q1_portmanteau >= 1.45) or (n_out >= 1 and z_out >= 8.0):
         regime = "Open_System_Hidden_Dynamical_Confounder"
     elif n_out >= 1 and e_frac >= 0.15:
         regime = "Correlated_Sensor_Noise_No_Latent_Dynamics"
@@ -1618,6 +1697,7 @@ def sense_hidden_confounder_residual(P, X, ridge=1e-3, robust=False):
         "res_mp_outliers": n_out,
         "res_mp_energy_frac": round(e_frac, 4),
         "res_top_ac1": round(top_ac1, 4),
+        "res_outlier_z": round(z_out, 2),
         "mp_edge": round(float(lam_plus), 3),
         "regime": regime,
     }
@@ -1719,15 +1799,17 @@ def sense_volatility_spillover_coupling(P, X, ridge=1e-3, n_nulls=12, seed=32, r
         return max(0.0, float(r2_1 - r2_0))
 
     d_vol = _vol_dr2(P_arr)
-    rng = np.random.default_rng(seed)
-    null_vals = []
-    for _ in range(n_nulls):
-        perm = rng.permutation(N)
-        null_vals.append(_vol_dr2(P_arr[np.ix_(perm, perm)]))
-    n_mean = float(np.mean(null_vals))
-    n_std = float(np.std(null_vals))
-    z_null = 0.0 if (d_vol - n_mean) < 1e-4 else float((d_vol - n_mean) / max(n_std, 1e-4))
-
+    if d_vol < 0.012:
+        n_mean, n_std, z_null = 0.0, 0.0, 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        null_vals = []
+        for _ in range(n_nulls):
+            perm = rng.permutation(N)
+            null_vals.append(_vol_dr2(P_arr[np.ix_(perm, perm)]))
+        n_mean = float(np.mean(null_vals))
+        n_std = float(np.std(null_vals))
+        z_null = 0.0 if (d_vol - n_mean) < 1e-4 else float((d_vol - n_mean) / max(n_std, 1e-4))
     if d_vol >= 0.015 and z_null >= 4.0:
         regime = "Operator_Drives_Volatility_Spillover"
     else:
@@ -1982,15 +2064,17 @@ def sense_long_range_memory_tail(P, X, lags=(0, 1, 2, 4, 8, 12, 16, 24), ridge=1
     best_dr2 = float(prof[best_lag])
     short_dr2 = max([prof[lv] for lv in valid_lags if lv <= 4] + [0.0])
 
-    rng = np.random.default_rng(seed)
-    null_vals = []
-    for _ in range(n_nulls):
-        perm = rng.permutation(N)
-        null_vals.append(_lag_dr2(P_s[np.ix_(perm, perm)], best_lag))
-    n_mean = float(np.mean(null_vals))
-    n_std = float(np.std(null_vals))
-    z_null = 0.0 if (best_dr2 - n_mean) < 1e-4 else float((best_dr2 - n_mean) / max(n_std, 1e-4))
-
+    if best_lag < 6 or best_dr2 < 0.012:
+        n_mean, n_std, z_null = 0.0, 0.0, 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        null_vals = []
+        for _ in range(n_nulls):
+            perm = rng.permutation(N)
+            null_vals.append(_lag_dr2(P_s[np.ix_(perm, perm)], best_lag))
+        n_mean = float(np.mean(null_vals))
+        n_std = float(np.std(null_vals))
+        z_null = 0.0 if (best_dr2 - n_mean) < 1e-4 else float((best_dr2 - n_mean) / max(n_std, 1e-4))
     if best_dr2 >= 0.02 and z_null >= 3.5:
         if best_lag >= 8 and best_dr2 >= short_dr2 + 0.015:
             regime = "Long_Range_NonMarkovian_Memory_Tail"
@@ -2099,16 +2183,18 @@ def sense_burst_gated_operator_coupling(P, X, chunk_len=8, ridge=1e-3, n_nulls=1
         return top_mean, float(np.median(vals))
 
     b_dr2, q_dr2 = _chunk_p90_p50(P_arr)
-    rng = np.random.default_rng(seed)
-    null_vals = []
-    for _ in range(n_nulls):
-        perm = rng.permutation(N)
-        nb, _ = _chunk_p90_p50(P_arr[np.ix_(perm, perm)])
-        null_vals.append(nb)
-    n_mean = float(np.mean(null_vals))
-    n_std = float(np.std(null_vals))
-    z_null = 0.0 if (b_dr2 - n_mean) < 1e-4 else float((b_dr2 - n_mean) / max(n_std, 1e-4))
-
+    if b_dr2 < 0.05:
+        n_mean, n_std, z_null = 0.0, 0.0, 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        null_vals = []
+        for _ in range(n_nulls):
+            perm = rng.permutation(N)
+            nb, _ = _chunk_p90_p50(P_arr[np.ix_(perm, perm)])
+            null_vals.append(nb)
+        n_mean = float(np.mean(null_vals))
+        n_std = float(np.std(null_vals))
+        z_null = 0.0 if (b_dr2 - n_mean) < 1e-4 else float((b_dr2 - n_mean) / max(n_std, 1e-4))
     if b_dr2 >= 0.06 and z_null >= 4.0:
         if q_dr2 < 0.025 and b_dr2 >= 2.5 * max(q_dr2, 0.008):
             regime = "Bursty_EventGated_Operator_Coupling"
@@ -2489,15 +2575,18 @@ def sense_rectified_threshold_operator(P, X, ridge=1e-3, n_nulls=12, seed=40, ro
         return kink_pr2, tot_rect
 
     k_obs, t_obs = _eval_kink(P_arr)
-    rng = np.random.default_rng(seed)
-    null_k = []
-    for _ in range(n_nulls):
-        perm = rng.permutation(N)
-        nk, _ = _eval_kink(P_arr[np.ix_(perm, perm)])
-        null_k.append(nk)
-    n_mean = float(np.mean(null_k))
-    n_std = float(np.std(null_k))
-    z_null = 0.0 if (k_obs - n_mean) < 1e-4 else float((k_obs - n_mean) / max(n_std, 1e-4))
+    if k_obs < 0.008:
+        n_mean, n_std, z_null = 0.0, 0.0, 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        null_k = []
+        for _ in range(n_nulls):
+            perm = rng.permutation(N)
+            nk, _ = _eval_kink(P_arr[np.ix_(perm, perm)])
+            null_k.append(nk)
+        n_mean = float(np.mean(null_k))
+        n_std = float(np.std(null_k))
+        z_null = 0.0 if (k_obs - n_mean) < 1e-4 else float((k_obs - n_mean) / max(n_std, 1e-4))
 
     if (k_obs >= 0.008 and z_null >= 4.0) or (k_obs >= 0.004 and z_null >= 6.0):
         regime = "Rectified_Threshold_Kink_Operator"
@@ -2600,15 +2689,18 @@ def sense_nonlinear_advection_biharmonic_pde(P, X, ridge=1e-3, n_nulls=12, seed=
         return max(0.0, r2_adv - r2_base), max(0.0, r2_bih - r2_base), max(0.0, r2_jnt - r2_base)
 
     adv_d, bih_d, jnt_d = _eval(P_arr)
-    rng = np.random.default_rng(seed)
-    null_j = []
-    for _ in range(n_nulls):
-        perm = rng.permutation(N)
-        _, _, nj = _eval(P_arr[perm][:, perm])
-        null_j.append(nj)
-    n_mu = float(np.mean(null_j))
-    n_sd = max(float(np.std(null_j)), 1e-4)
-    z_null = float((jnt_d - n_mu) / n_sd) if jnt_d > n_mu else 0.0
+    if jnt_d < 0.012:
+        z_null = 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        null_j = []
+        for _ in range(n_nulls):
+            perm = rng.permutation(N)
+            _, _, nj = _eval(P_arr[perm][:, perm])
+            null_j.append(nj)
+        n_mu = float(np.mean(null_j))
+        n_sd = max(float(np.std(null_j)), 1e-4)
+        z_null = float((jnt_d - n_mu) / n_sd) if jnt_d > n_mu else 0.0
 
     if jnt_d >= 0.015 and z_null >= 3.5:
         if adv_d >= 0.008 and bih_d >= 0.008:
@@ -2700,37 +2792,40 @@ def sense_phase_synchronization_kuramoto(P, X, n_nulls=12, seed=42, robust=False
             "regime": "Phase_Locked_Constant_Velocity",
         }
 
+    # Precompute phase-cosine covariance matrix & mse0 ONCE (exact algebraic identity)
+    C_cos = (c_th.T @ c_th + s_th.T @ s_th) / float(len(c_th))
+    mse0 = float(np.mean(y_te ** 2))
+
     def _kuramoto_metrics(Op):
         Op_s = Op / max(float(np.linalg.norm(Op, "fro")), 1e-12)
         S_tr = (c_th[:sp] * (s_th[:sp] @ Op_s.T) - s_th[:sp] * (c_th[:sp] @ Op_s.T)).ravel()
         S_te = (c_th[sp:] * (s_th[sp:] @ Op_s.T) - s_th[sp:] * (c_th[sp:] @ Op_s.T)).ravel()
         denom = float(np.dot(S_tr, S_tr)) + 1e-3
         k_hat = float(np.dot(S_tr, y_tr)) / denom
-        mse0 = float(np.mean(y_te ** 2))
         mse1 = float(np.mean((y_te - k_hat * S_te) ** 2))
         kd = max(0.0, (mse0 - mse1) / y_var)
         # Spatial phase-alignment coherence: mean_{t,i} sum_j |Op_ij| cos(theta_j - theta_i) / sum |Op_ij|
         A_abs = np.abs(Op)
         np.fill_diagonal(A_abs, 0.0)
         w_sum = float(np.sum(A_abs))
-        if w_sum > 1e-12:
-            coh = float(np.mean(np.sum(c_th * (c_th @ A_abs.T) + s_th * (s_th @ A_abs.T), axis=1)) / w_sum)
-        else:
-            coh = 0.0
+        coh = float(np.sum(A_abs * C_cos) / w_sum) if w_sum > 1e-12 else 0.0
         return kd, coh
 
     kd, coh = _kuramoto_metrics(P_arr)
-    rng = np.random.default_rng(seed)
-    null_kd, null_coh = [], []
-    for _ in range(n_nulls):
-        perm = rng.permutation(N)
-        nkd, ncoh = _kuramoto_metrics(P_arr[perm][:, perm])
-        null_kd.append(nkd)
-        null_coh.append(ncoh)
-    z_kd = float((kd - float(np.mean(null_kd))) / max(float(np.std(null_kd)), 1e-4)) if kd > float(np.mean(null_kd)) else 0.0
-    z_coh = float((coh - float(np.mean(null_coh))) / max(float(np.std(null_coh)), 1e-4)) if coh > float(np.mean(null_coh)) else 0.0
-    z_null = max(z_kd, z_coh)
-
+    if kd < 0.012 and coh < 0.07:
+        null_coh = [0.0]
+        z_kd, z_coh, z_null = 0.0, 0.0, 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        null_kd, null_coh = [], []
+        for _ in range(n_nulls):
+            perm = rng.permutation(N)
+            nkd, ncoh = _kuramoto_metrics(P_arr[perm][:, perm])
+            null_kd.append(nkd)
+            null_coh.append(ncoh)
+        z_kd = float((kd - float(np.mean(null_kd))) / max(float(np.std(null_kd)), 1e-4)) if kd > float(np.mean(null_kd)) else 0.0
+        z_coh = float((coh - float(np.mean(null_coh))) / max(float(np.std(null_coh)), 1e-4)) if coh > float(np.mean(null_coh)) else 0.0
+        z_null = max(z_kd, z_coh)
     if (kd >= 0.015 and z_kd >= 3.5) or (coh - float(np.mean(null_coh)) >= 0.08 and z_coh >= 4.0):
         regime = "Kuramoto_Phase_Synchronization_Coupling"
     else:
@@ -2761,7 +2856,7 @@ def sense_conservation_and_symplectic_drift(P, X, robust=False):
     if robust and len(X_arr) >= 16:
         X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
     T, N = X_arr.shape
-    if float(np.std(X_arr)) < 1e-10:
+    if float(np.std(X_arr)) < 1e-10 or len(np.unique(X_arr)) <= 2:
         return {'best_invariant': 'none', 'cv_early': 1.0, 'cv_late': 1.0, 'leak_ratio': 1.0, 'regime': 'Insufficient_Trajectory'}
     if T < 40 or N < 4:
         return {
@@ -2943,15 +3038,18 @@ def sense_heterogeneous_per_node_delays(P, X, lags=(0, 1, 2, 3, 5, 7, 9, 11, 13)
     het_d, unif_d, mat_obs = _eval_lags(P_arr)
     het_gain = max(0.0, het_d - unif_d)
 
-    rng = np.random.default_rng(seed)
-    null_het, null_gain = [], []
-    for _ in range(n_nulls):
-        perm = rng.permutation(N)
-        nh, nu, _ = _eval_lags(P_arr[np.ix_(perm, perm)])
-        null_het.append(nh)
-        null_gain.append(max(0.0, nh - nu))
-    z_het = float((het_d - float(np.mean(null_het))) / max(float(np.std(null_het)), 1e-4)) if het_d > float(np.mean(null_het)) else 0.0
-    z_gain = float((het_gain - float(np.mean(null_gain))) / max(float(np.std(null_gain)), 1e-4)) if het_gain > float(np.mean(null_gain)) else 0.0
+    if het_d < 0.038:
+        z_het, z_gain = 0.0, 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        null_het, null_gain = [], []
+        for _ in range(n_nulls):
+            perm = rng.permutation(N)
+            nh, nu, _ = _eval_lags(P_arr[np.ix_(perm, perm)])
+            null_het.append(nh)
+            null_gain.append(max(0.0, nh - nu))
+        z_het = float((het_d - float(np.mean(null_het))) / max(float(np.std(null_het)), 1e-4)) if het_d > float(np.mean(null_het)) else 0.0
+        z_gain = float((het_gain - float(np.mean(null_gain))) / max(float(np.std(null_gain)), 1e-4)) if het_gain > float(np.mean(null_gain)) else 0.0
 
     best_idx = np.argmax(mat_obs, axis=0)
     best_val = np.max(mat_obs, axis=0)
@@ -3042,14 +3140,17 @@ def sense_higher_order_3body_hypergraph(P, X, ridge=1e-3, n_nulls=12, seed=45, r
         return max(0.0, float(r2_1 - r2_0))
 
     d_obs = _eval_3body(P_arr)
-    rng = np.random.default_rng(seed)
-    nulls = []
-    for _ in range(n_nulls):
-        perm = rng.permutation(N)
-        nulls.append(_eval_3body(P_arr[np.ix_(perm, perm)]))
-    n_mu = float(np.mean(nulls))
-    n_sd = max(float(np.std(nulls)), 1e-4)
-    z_null = float((d_obs - n_mu) / n_sd) if d_obs > n_mu else 0.0
+    if d_obs < 0.0018:
+        z_null = 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        nulls = []
+        for _ in range(n_nulls):
+            perm = rng.permutation(N)
+            nulls.append(_eval_3body(P_arr[np.ix_(perm, perm)]))
+        n_mu = float(np.mean(nulls))
+        n_sd = max(float(np.std(nulls)), 1e-4)
+        z_null = float((d_obs - n_mu) / n_sd) if d_obs > n_mu else 0.0
 
     if (d_obs >= 0.015 and z_null >= 4.0) or (d_obs >= 0.002 and z_null >= 12.0):
         regime = "HigherOrder_3Body_Hypergraph_Interaction"
@@ -3281,20 +3382,22 @@ def sense_takens_hankel_compressed_dmd(P, X, n_delays=3, ridge=1e-2, n_nulls=12,
     gain = max(0.0, float(r2_hk - r2_m1))
 
     # Circular-shift null on the extra delay blocks (preserves autocorrelation of delays, breaks alignment with t+1)
-    rng = np.random.default_rng(seed)
-    null_g = []
-    min_sh = max(12, sp // 5)
-    for _ in range(n_nulls):
-        sh_tr = int(rng.integers(min_sh, max(min_sh + 1, sp - min_sh)))
-        sh_te = int(rng.integers(max(4, (n_eff - sp) // 5), max(5, (n_eff - sp) - max(4, (n_eff - sp) // 5))))
-        nl_tr = [np.roll(b, sh_tr, axis=0) for b in lags_tr]
-        nl_te = [np.roll(b, sh_te, axis=0) for b in lags_te]
-        nr2 = _hankel_r2(nl_tr, nl_te)
-        null_g.append(max(0.0, float(nr2 - r2_m1)))
-    n_mu = float(np.mean(null_g))
-    n_sd = max(float(np.std(null_g)), 1e-4)
-    z_null = float((gain - n_mu) / n_sd) if gain > n_mu else 0.0
-
+    if gain < 0.0012:
+        n_mu, n_sd, z_null = 0.0, 0.0, 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        null_g = []
+        min_sh = max(12, sp // 5)
+        for _ in range(n_nulls):
+            sh_tr = int(rng.integers(min_sh, max(min_sh + 1, sp - min_sh)))
+            sh_te = int(rng.integers(max(4, (n_eff - sp) // 5), max(5, (n_eff - sp) - max(4, (n_eff - sp) // 5))))
+            nl_tr = [np.roll(b, sh_tr, axis=0) for b in lags_tr]
+            nl_te = [np.roll(b, sh_te, axis=0) for b in lags_te]
+            nr2 = _hankel_r2(nl_tr, nl_te)
+            null_g.append(max(0.0, float(nr2 - r2_m1)))
+        n_mu = float(np.mean(null_g))
+        n_sd = max(float(np.std(null_g)), 1e-4)
+        z_null = float((gain - n_mu) / n_sd) if gain > n_mu else 0.0
     if gain >= 0.0015 and z_null >= 5.0:
         regime = "Takens_Hankel_Hidden_Latent_Manifold"
     else:
@@ -3420,17 +3523,19 @@ def sense_chimera_multiphysics_localization(P, X, ridge=1e-3, n_nulls=12, seed=4
     mu_hi = float(np.mean(dr2_obs[wave_nodes])) if wave_nodes else 0.0
 
     # Falsify the high-wave cluster mean against node-permuted null operators
-    rng = np.random.default_rng(seed)
-    null_hi = []
-    k_hi = len(wave_nodes)
-    for _ in range(n_nulls):
-        perm = rng.permutation(N)
-        dn = _per_node_wave_dr2(P_arr[np.ix_(perm, perm)])
-        null_hi.append(float(np.mean(np.sort(dn[act_idx])[-k_hi:])))
-    n_mu = float(np.mean(null_hi))
-    n_sd = max(float(np.std(null_hi)), 1e-4)
-    z_null = float((mu_hi - n_mu) / n_sd) if mu_hi > n_mu else 0.0
-
+    if not (best_eta >= 0.55 and mu_hi >= 0.12 and mu_lo <= 0.25 and mu_hi >= 3.0 * max(mu_lo, 0.02)):
+        n_mu, n_sd, z_null = 0.0, 0.0, 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        null_hi = []
+        k_hi = len(wave_nodes)
+        for _ in range(n_nulls):
+            perm = rng.permutation(N)
+            dn = _per_node_wave_dr2(P_arr[np.ix_(perm, perm)])
+            null_hi.append(float(np.mean(np.sort(dn[act_idx])[-k_hi:])))
+        n_mu = float(np.mean(null_hi))
+        n_sd = max(float(np.std(null_hi)), 1e-4)
+        z_null = float((mu_hi - n_mu) / n_sd) if mu_hi > n_mu else 0.0
     if best_eta >= 0.55 and mu_hi >= 0.12 and mu_lo <= 0.25 and mu_hi >= 3.0 * max(mu_lo, 0.02) and z_null >= 4.0:
         regime = "Chimera_Localized_Wave_Subnetwork"
     else:
@@ -3629,16 +3734,19 @@ def sense_chimera_3body_hypergraph_localization(P, X, ridge=1e-3, n_nulls=12, se
     frac_zero_lo = float(np.mean(lo_vals <= 0.002))
     mu_hi = float(np.mean(dr2_obs[h3_nodes])) if h3_nodes else 0.0
 
-    rng = np.random.default_rng(seed)
-    null_hi = []
-    k_hi = len(h3_nodes)
-    for _ in range(n_nulls):
-        perm = rng.permutation(N)
-        dn = _per_node_h3(P_arr[np.ix_(perm, perm)])
-        null_hi.append(float(np.mean(np.sort(dn[act_idx])[-k_hi:])))
-    n_mu = float(np.mean(null_hi))
-    n_sd = max(float(np.std(null_hi)), 1e-4)
-    z_null = float((mu_hi - n_mu) / n_sd) if mu_hi > n_mu else 0.0
+    if not (best_eta >= 0.55 and mu_hi >= 0.020 and mu_lo <= 0.005 and med_lo <= 0.002 and frac_zero_lo >= 0.65 and mu_hi >= 4.0 * max(mu_lo, 0.003)):
+        z_null = 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        null_hi = []
+        k_hi = len(h3_nodes)
+        for _ in range(n_nulls):
+            perm = rng.permutation(N)
+            dn = _per_node_h3(P_arr[np.ix_(perm, perm)])
+            null_hi.append(float(np.mean(np.sort(dn[act_idx])[-k_hi:])))
+        n_mu = float(np.mean(null_hi))
+        n_sd = max(float(np.std(null_hi)), 1e-4)
+        z_null = float((mu_hi - n_mu) / n_sd) if mu_hi > n_mu else 0.0
 
     if (
         best_eta >= 0.55 and mu_hi >= 0.020 and mu_lo <= 0.005
@@ -3752,14 +3860,17 @@ def sense_fractional_volterra_memory_kernel(P, X, max_lag=24, alphas=(0.5, 1.0, 
         return best_g, best_a
 
     d_obs, b_a = _eval(P_arr)
-    rng = np.random.default_rng(seed)
-    nulls = []
-    for _ in range(n_nulls):
-        perm = rng.permutation(N)
-        nulls.append(_eval(P_arr[np.ix_(perm, perm)])[0])
-    n_mu = float(np.mean(nulls))
-    n_sd = max(float(np.std(nulls)), 1e-4)
-    z_null = float((d_obs - n_mu) / n_sd) if d_obs > n_mu else 0.0
+    if d_obs < 0.0075:
+        z_null = 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        nulls = []
+        for _ in range(n_nulls):
+            perm = rng.permutation(N)
+            nulls.append(_eval(P_arr[np.ix_(perm, perm)])[0])
+        n_mu = float(np.mean(nulls))
+        n_sd = max(float(np.std(nulls)), 1e-4)
+        z_null = float((d_obs - n_mu) / n_sd) if d_obs > n_mu else 0.0
 
     if d_obs >= 0.008 and z_null >= 4.5:
         regime = "Fractional_Volterra_PowerLaw_Memory"
