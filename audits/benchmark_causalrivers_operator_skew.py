@@ -1,10 +1,10 @@
 """
-Zero-Training Invariant Pillar Operator + Skew-Flux Benchmark on CausalRivers (ICLR 2025).
-Evaluates closed-form multi-lag partialed positive operator coupling + exact skew-antisymmetric
-flux circulation (Invariant Pillar Senses #23, #27, #44, #52) on real East German river
-discharge networks (666 hydrological stations, 6H resolution, 5 years), strictly in the
-Data-Only Track (every station standardized to zero mean and unit variance; zero river-size
-shortcut, zero elevation metadata, zero GPU training).
+Zero-Training Invariant Pillar VIF-Partialed Skew-Flux Benchmark on CausalRivers (ICLR 2025, v2).
+Evaluates closed-form VIF-normalized partialed multi-lag Ridge-VAR t-statistics + exact
+partialed skew-antisymmetric lag flux (Invariant Pillar Senses #27, #52, #54) on real German
+river discharge networks (East Germany 666 gauges & unseen Bavaria 494 gauges, 6H resolution),
+strictly in the Data-Only Track (every station standardized to zero mean and unit variance;
+zero river-size shortcut, zero elevation metadata, zero GPU training, zero cross-region tuning).
 
 Repository: https://github.com/hugstr33s-art/turbulence-cascade-invariants
 """
@@ -40,18 +40,20 @@ def exact_auroc(y_true: np.ndarray, y_score: np.ndarray) -> float:
     return u / (n_pos * n_neg)
 
 
-def invariant_pillar_operator_causal(X: np.ndarray, max_lag: int = 6, ridge: float = 0.1) -> np.ndarray:
+def invariant_pillar_operator_causal(X: np.ndarray, max_lag: int = 6, ridge: float = 0.05) -> np.ndarray:
     """
-    Strictly scale-invariant (Data-Only Track) causal graph estimator:
+    Strictly scale-invariant (Data-Only Track) causal graph estimator (v2, Sense #54):
       1. Per-station standardization & 5-MAD Winsorized first-difference innovations (Sense #27).
-      2. Positive multi-lag partialed Ridge-VAR operator weights (Senses #23 & #44) to suppress
-         indirect multi-hop paths across heterogeneous travel lags 1..max_lag.
-      3. Exact skew-antisymmetric lag flux C_l - C_l^T (Sense #52) to algebraically cancel
+      2. Multivariate multi-lag Ridge-VAR + exact VIF-normalized partialed t-statistics
+         t_ij(l) = W_ij(l) / sqrt(sig2_i * [(F^T F + ridge*T*I)^{-1}]_{j,l}), automatically
+         penalizing collinear confounder forks (B <- A -> C with unequal travel lags).
+      3. Partialed skew-antisymmetric lag flux (t_l - t_l^T) / l to algebraically cancel
          symmetric basin-wide rainfall confounding and orient the upstream -> downstream arrow.
     Returns score matrix S[effect, cause].
     """
     T, N = X.shape
-    Xs = (X - np.mean(X, axis=0)) / np.maximum(np.std(X, axis=0), 1e-6)
+    sd_x = np.maximum(np.std(X, axis=0), 1e-6)
+    Xs = (X - np.mean(X, axis=0)) / sd_x
     dX = np.diff(Xs, axis=0)
     med = np.median(dX, axis=0, keepdims=True)
     mad = np.maximum(np.median(np.abs(dX - med), axis=0, keepdims=True) * 1.4826, 1e-6)
@@ -61,27 +63,28 @@ def invariant_pillar_operator_causal(X: np.ndarray, max_lag: int = 6, ridge: flo
 
     F_lags = np.hstack([dX[max_lag - l:Td - l] for l in range(1, max_lag + 1)])
     Y_eff = dX[max_lag:]
-    W_full = np.linalg.solve(
-        F_lags.T @ F_lags + ridge * len(Y_eff) * np.eye(F_lags.shape[1]),
-        F_lags.T @ Y_eff,
-    )
-    W_3d = W_full.reshape(max_lag, N, N)
-    S_var_pos = np.sum(np.maximum(W_3d, 0.0), axis=0).T
+    Te = len(Y_eff)
+    Gram = F_lags.T @ F_lags + (ridge * float(Te)) * np.eye(F_lags.shape[1], dtype=np.float64)
+    G_inv = np.linalg.inv(Gram)
+    W_full = G_inv @ (F_lags.T @ Y_eff)
+    E_res = Y_eff - F_lags @ W_full
+    sig2 = np.maximum(np.mean(E_res * E_res, axis=0), 1e-12)
+    diag_g = np.maximum(np.diag(G_inv), 1e-12)
+    se = np.sqrt(np.outer(diag_g, sig2))
+    M_ec = np.swapaxes((W_full / np.maximum(se, 1e-12)).reshape(max_lag, N, N), 1, 2)  # (L, effect, cause)
 
-    S_skew = np.zeros((N, N), dtype=np.float64)
-    for l in range(1, max_lag + 1):
-        C_l = (dX[l:].T @ dX[:-l]) / float(Td - l)
-        S_skew += (C_l - C_l.T) / float(l)
-
-    return S_var_pos + 0.35 * S_skew
+    S_max = np.max(M_ec, axis=0)
+    w_lags = (1.0 / np.arange(1, max_lag + 1, dtype=np.float64))[:, None, None]
+    S_pskew = np.sum((M_ec - np.swapaxes(M_ec, 1, 2)) * w_lags, axis=0)
+    return S_max + 0.35 * S_pskew
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Invariant Pillar Operator-Skew Benchmark on CausalRivers")
+    parser = argparse.ArgumentParser(description="Invariant Pillar VIF-Partialed Skew-Flux Benchmark on CausalRivers (v2)")
     parser.add_argument("--causalrivers-dir", type=str, required=True, help="Path to cloned CausalRivers/causalrivers repo")
-    parser.add_argument("--ts-path", type=str, required=True, help="Path to rivers_ts_east_germany.csv or pre-resampled 6H pickle")
-    parser.add_argument("--graph-path", type=str, required=True, help="Path to rivers_east_germany.p")
-    parser.add_argument("--out-csv", type=str, default="causalrivers_invariant_pillar_submission.csv")
+    parser.add_argument("--ts-path", type=str, required=True, help="Path to rivers_ts_*.csv or pre-resampled 6H pickle")
+    parser.add_argument("--graph-path", type=str, required=True, help="Path to rivers_*.p")
+    parser.add_argument("--out-csv", type=str, default="causalrivers_invariant_pillar_v2_submission.csv")
     args = parser.parse_args()
 
     sys.path.insert(0, os.path.abspath(args.causalrivers_dir))
@@ -149,9 +152,9 @@ def main():
         row[name] = auc_j
         print(f"{name:16s} | {n_used:8d} | {auc_j:11.4f} | {auc_i:9.4f} | {max_sc:9.1e} | {ms_per:8.2f}")
 
-    sub_df = pd.DataFrame([row], index=["InvariantPillar-OP-Skew"])
+    sub_df = pd.DataFrame([row], index=["InvariantPillar-TStat-Skew-v2"])
     sub_df.to_csv(args.out_csv)
-    print(f"\nSaved CausalRivers submission CSV -> {args.out_csv}")
+    print(f"\nSaved CausalRivers v2 submission CSV -> {args.out_csv}")
 
 
 if __name__ == "__main__":
