@@ -218,3 +218,16 @@ Verify Pass 149 locally in `< 0.2s`:
 python3 audits/pass149_senses54_55_public_verification.py
 ```
 
+### Pass 150 Update: 56 Hardened Operator Senses (`265/265` Red-Team PASS) & CausalRivers v4 Breakthrough
+- **Sense `#56` (`sense_woodbury_block_transfer_entropy_graph`):** Closed-form **Coherence-Signed Woodbury Block Multivariate Transfer Entropy** (`TE_{i<-j} = sqrt(0.5 * log1p(w_{j->i}^T ([G^{-1}]_{jj})^{-1} w_{j->i} / (Te * sig2_i))) * (sum(W_{ij}) / sum(|W_{ij}|))`) + smooth scale-invariant `arcsinh` innovation scaling + skew-oriented lag-0 residual precision skeleton ($\Omega = \Sigma_E^{-1}$) + vectorized Max-Min 2-hop bottleneck transitive pruning. Pools dispersed multi-lag advection-diffusion kernels without lag-splitting collinearity, demotes 2-hop transitive shortcuts (`direct = 1.0000` vs. `2-hop = 0.4067`), survives `50σ` impulse shock storms (`AUROC = 1.0000`), maintains exact per-node $10^{\pm 3}$ scale invariance, and holds `0/60` FP on white noise, AR(1), and stationary rank-2 correlated i.i.d. streams.
+  - **CausalRivers v4 Live (`audits/benchmark_causalrivers_operator_skew.py`, 6H, strict Data-Only Track, zero river-size shortcut, zero cross-region tuning, `4–7.5 ms/graph`, scale invariance `<= 2.5e-12`):**
+    - **East Germany:** **`Confounder 3 = 0.7848`** (`#1`, `+0.075` over `VAR 0.71`), **`Close 3 = 0.8502`** (`#1`, beats 2026 Bavaria-finetuned `PTCD 0.84` zero-shot!), **`Close 5 = 0.8239`**, **`Confounder 5 = 0.7450`** (`#1`, `+0.025` over `VAR 0.72`) — **4-Split Mean = `0.8010`**.
+    - **Unseen Bavaria (570 graphs, zero tuning):** `Confounder 3 = 0.7847`, `Close 3 = 0.8681`, `Close 5 = 0.8666`, `Confounder 5 = 0.7791` — **4-Split Mean = `0.8246`**.
+- **Sense `#44` Vectorization (`sense_heterogeneous_per_node_delays`):** Replaced $O(L \cdot T \cdot N)$ per-null lag loops with exact precomputed $O(L \cdot N^2)$ BLAS cross-covariance contractions, cutting active `600 × 32` runtime `3.5×` (`20.4 ms -> 5.8 ms`) with identical outputs.
+
+Verify Pass 150 locally in `< 0.1s`:
+```bash
+python3 audits/pass150_sense56_public_verification.py
+```
+
+

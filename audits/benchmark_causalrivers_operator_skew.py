@@ -1,14 +1,14 @@
 """
-Zero-Training Invariant Pillar VIF-Partialed Skew-Flux & Lag-0 Precision Benchmark on
-CausalRivers (ICLR 2025, v3).
+Zero-Training Invariant Pillar Coherence-Signed Woodbury Block Transfer Entropy Benchmark on
+CausalRivers (ICLR 2025, v4).
 
-Evaluates closed-form Scale-Invariant Log-Rating-Curve + Exact Sample-Size-Invariant
-Partial Correlation (t / sqrt(Te)) + Skew-Oriented Lag-0 Residual Precision Skeleton
-(Omega = Sigma_E^{-1}, Invariant Pillar Senses #27, #52, #54 v3) on real German river
-discharge networks (East Germany 666 gauges & unseen Bavaria 494 gauges, 6H resolution),
-strictly in the Data-Only Track (strictly invariant under arbitrary per-station positive
-rescaling X_i -> c_i * X_i; zero river-size shortcut, zero elevation metadata, zero GPU
-training, zero cross-region tuning).
+Evaluates closed-form Scale-Invariant Log-Rating-Curve + Smooth arcsinh Innovation Scaling +
+Coherence-Signed Woodbury Block Multivariate Transfer Entropy + Skew-Oriented Lag-0 Residual
+Precision Skeleton (Omega = Sigma_E^{-1}) + Max-Min 2-Hop Bottleneck Transitive Pruning
+(Invariant Pillar Sense #56) on real German river discharge networks (East Germany 666 gauges
+& unseen Bavaria 494 gauges, 6H resolution), strictly in the Data-Only Track (strictly
+invariant under arbitrary per-station positive rescaling X_i -> c_i * X_i; zero river-size
+shortcut, zero elevation metadata, zero GPU training, zero cross-region tuning).
 
 Repository: https://github.com/hugstr33s-art/turbulence-cascade-invariants
 """
@@ -44,27 +44,27 @@ def exact_auroc(y_true: np.ndarray, y_score: np.ndarray) -> float:
     return u / (n_pos * n_neg)
 
 
-def invariant_pillar_operator_causal_v3(
+def invariant_pillar_operator_causal_v4(
     X: np.ndarray,
     max_lag: int = 6,
     ridge: float = 0.05,
-    skew_w: float = 0.60,
-    pcorr_w: float = 0.50,
+    te_skew_w: float = 1.50,
+    pcorr_w: float = 0.80,
+    maxmin_gamma: float = 0.25,
 ) -> np.ndarray:
     """
-    Strictly scale-invariant (Data-Only Track) causal graph estimator (v3, Sense #54):
+    Strictly scale-invariant (Data-Only Track) causal graph estimator (v4, Sense #56):
       1. Scale-invariant log-rating-curve transform: log1p((X - min(X)) / scale(X))
-         (exact invariance under X_i -> c_i * X_i for arbitrary c_i > 0, linearizing
-         hydrological flood-peak power laws Q ~ h^alpha without using river magnitude).
-      2. 5-MAD Winsorized first-difference innovations (Sense #27).
-      3. Multivariate multi-lag Ridge-VAR + exact sample-size-invariant partial correlation
-         r_ij(l) = t_ij(l) / sqrt(Te), eliminating joint-AUROC distortion across variable-length
-         subgraphs while retaining VIF confounder-fork suppression.
-      4. Partialed skew-antisymmetric lag flux (r_l - r_l^T) / l to cancel symmetric basin-wide
-         rainfall confounding and orient the upstream -> downstream arrow.
-      5. Skew-oriented lag-0 residual precision skeleton Omega = Sigma_E^{-1} (partial correlation
-         of contemporaneous VAR residuals) to recover sub-6H fast-flow direct edges oriented by
-         the lag-flux sign.
+         (exact invariance under X_i -> c_i * X_i for arbitrary c_i > 0).
+      2. Smooth arcsinh((dX - med) / (2 * MAD)) innovation scaling (preserves flood-wave
+         peaks without hard-clipping while bounding extreme gauge glitches).
+      3. Exact Schur-complement / Woodbury Block Multivariate Transfer Entropy:
+         TE_{i<-j} = sqrt(0.5 * log1p(w_{j->i}^T ([G^{-1}]_{jj})^{-1} w_{j->i} / (Te * sig2_i))),
+         pooling dispersed multi-lag advection-diffusion kernels without lag-splitting collinearity,
+         weighted by impulse-sign coherence sum(W_{ij}) / sum(|W_{ij}|) in [-1, 1].
+      4. Antisymmetric Net Transfer Entropy Flux (TE - TE^T) + skew-oriented lag-0 residual
+         precision skeleton Omega = Sigma_E^{-1} to recover sub-6H fast-flow direct edges.
+      5. Max-Min 2-hop bottleneck transitive pruning to suppress indirect cascade shortcuts.
     Returns score matrix S[effect, cause].
     """
     T, N = X.shape
@@ -75,8 +75,8 @@ def invariant_pillar_operator_causal_v3(
     dX = np.diff(Xl, axis=0)
     med = np.median(dX, axis=0, keepdims=True)
     mad = np.maximum(np.median(np.abs(dX - med), axis=0, keepdims=True) * 1.4826, 1e-6)
-    dX = np.clip((dX - med) / mad, -5.0, 5.0)
-    dX = (dX - np.mean(dX, axis=0)) / np.maximum(np.std(dX, axis=0), 1e-6)
+    z = np.arcsinh((dX - med) / (2.0 * mad))
+    dX = (z - np.mean(z, axis=0)) / np.maximum(np.std(z, axis=0), 1e-6)
     Td = len(dX)
 
     F_lags = np.hstack([dX[max_lag - l:Td - l] for l in range(1, max_lag + 1)])
@@ -87,14 +87,18 @@ def invariant_pillar_operator_causal_v3(
     W_full = G_inv @ (F_lags.T @ Y_eff)
     E_res = Y_eff - F_lags @ W_full
     sig2 = np.maximum(np.mean(E_res * E_res, axis=0), 1e-12)
-    diag_g = np.maximum(np.diag(G_inv), 1e-12)
-    se = np.sqrt(np.outer(diag_g, sig2))
-    # Exact sample-size-invariant partial-correlation matrix M_ec[lag, effect, cause]
-    M_ec = np.swapaxes((W_full / np.maximum(se, 1e-12)).reshape(max_lag, N, N), 1, 2) / np.sqrt(float(Te))
 
-    S_max = np.max(M_ec, axis=0)
-    w_lags = (1.0 / np.arange(1, max_lag + 1, dtype=np.float64))[:, None, None]
-    S_pskew = np.sum((M_ec - np.swapaxes(M_ec, 1, 2)) * w_lags, axis=0)
+    # Exact Woodbury Block Transfer Entropy with impulse-sign coherence
+    TE = np.zeros((N, N), dtype=np.float64)
+    for j in range(N):
+        idx_j = [l * N + j for l in range(max_lag)]
+        G_jj_inv = np.linalg.inv(G_inv[np.ix_(idx_j, idx_j)] + 1e-12 * np.eye(max_lag, dtype=np.float64))
+        Wj = W_full[idx_j, :]  # (L, N)
+        drss = np.sum(Wj * (G_jj_inv @ Wj), axis=0)
+        te_col = np.sqrt(0.5 * np.log1p(np.maximum(drss, 0.0) / (float(Te) * sig2)))
+        coh = np.sum(Wj, axis=0) / np.maximum(np.sum(np.abs(Wj), axis=0), 1e-12)
+        TE[:, j] = te_col * coh
+    np.fill_diagonal(TE, 0.0)
 
     # Skew-oriented lag-0 residual precision skeleton Omega = Sigma_E^{-1}
     Cov_e = (E_res.T @ E_res) / float(Te) + 0.02 * np.eye(N, dtype=np.float64)
@@ -103,17 +107,33 @@ def invariant_pillar_operator_causal_v3(
     pcorr0 = -Prec_e / np.outer(d_p, d_p)
     np.fill_diagonal(pcorr0, 0.0)
     pcorr_pos = np.maximum(pcorr0, 0.0)
-    orient = np.where(S_pskew > 0.0, 1.0, 0.0)
 
-    return S_max + skew_w * S_pskew + pcorr_w * pcorr_pos * orient
+    TE_skew = TE - TE.T
+    orient = np.where(TE_skew > 0.0, 1.0, 0.0)
+    S = TE + te_skew_w * TE_skew + pcorr_w * pcorr_pos * orient
+
+    # Max-Min 2-hop bottleneck transitive path pruning
+    if maxmin_gamma > 0.0 and N >= 3:
+        Gpos = np.maximum(S, 0.0)
+        np.fill_diagonal(Gpos, 0.0)
+        indir = np.zeros((N, N), dtype=np.float64)
+        for k in range(N):
+            m = np.minimum(Gpos[:, k:k + 1], Gpos[k:k + 1, :])
+            m[k, :] = 0.0
+            m[:, k] = 0.0
+            indir = np.maximum(indir, m)
+        np.fill_diagonal(indir, 0.0)
+        S = S - maxmin_gamma * indir
+
+    return S
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Invariant Pillar VIF-Partialed Skew-Flux + Lag-0 Precision Benchmark on CausalRivers (v3)")
+    parser = argparse.ArgumentParser(description="Invariant Pillar Woodbury Block Transfer Entropy Benchmark on CausalRivers (v4)")
     parser.add_argument("--causalrivers-dir", type=str, required=True, help="Path to cloned CausalRivers/causalrivers repo")
     parser.add_argument("--ts-path", type=str, required=True, help="Path to rivers_ts_*.csv or pre-resampled 6H pickle")
     parser.add_argument("--graph-path", type=str, required=True, help="Path to rivers_*.p")
-    parser.add_argument("--out-csv", type=str, default="causalrivers_invariant_pillar_v3_submission.csv")
+    parser.add_argument("--out-csv", type=str, default="causalrivers_invariant_pillar_v4_submission.csv")
     args = parser.parse_args()
 
     sys.path.insert(0, os.path.abspath(args.causalrivers_dir))
@@ -166,10 +186,10 @@ def main():
             if A[off].sum() == 0 or A[off].sum() == off.sum():
                 continue
             y_vec = A[off]
-            po = invariant_pillar_operator_causal_v3(X)[off]
+            po = invariant_pillar_operator_causal_v4(X)[off]
             if n_used < 5:
                 sc = 10.0 ** rng.uniform(-3.0, 3.0, size=N)
-                po_sc = invariant_pillar_operator_causal_v3(X * sc[None, :])[off]
+                po_sc = invariant_pillar_operator_causal_v4(X * sc[None, :])[off]
                 max_sc = max(max_sc, float(np.max(np.abs(po - po_sc))))
             y_all.append(y_vec)
             p_all.append(po)
@@ -181,9 +201,9 @@ def main():
         row[name] = auc_j
         print(f"{name:16s} | {n_used:8d} | {auc_j:11.4f} | {auc_i:9.4f} | {max_sc:9.1e} | {ms_per:8.2f}")
 
-    sub_df = pd.DataFrame([row], index=["InvariantPillar-TStat-Skew-Precision-v3"])
+    sub_df = pd.DataFrame([row], index=["InvariantPillar-Woodbury-BlockTE-v4"])
     sub_df.to_csv(args.out_csv)
-    print(f"\nSaved CausalRivers v3 submission CSV -> {args.out_csv}")
+    print(f"\nSaved CausalRivers v4 submission CSV -> {args.out_csv}")
 
 
 if __name__ == "__main__":

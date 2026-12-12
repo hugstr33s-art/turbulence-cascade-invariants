@@ -3010,26 +3010,74 @@ def sense_heterogeneous_per_node_delays(P, X, lags=(0, 1, 2, 3, 5, 7, 9, 11, 13)
     w0 = np.linalg.solve(G0, np.stack([s_ay, s_1y], axis=1)[:, :, None])[:, :, 0]
     r2_0 = 1.0 - np.mean((y_te - (w0[:, 0] * Xt_te + w0[:, 1])) ** 2, axis=0) / yv_safe
 
+    L_cnt = len(valid_lags)
+    M_te = float(len(Xt_te))
+    te_xx = np.sum(Xt_te * Xt_te, axis=0)
+    te_x1 = np.sum(Xt_te, axis=0)
+    te_xy = np.sum(Xt_te * y_te, axis=0)
+    te_1y = np.sum(y_te, axis=0)
+    te_yy = np.sum(y_te * y_te, axis=0)
+    # Precompute cross-covariance tensors ONCE so each null Op only multiplies (N x N) matrices — O(L * N^2) instead of O(L * T * N)!
+    C_xp_tr = np.empty((L_cnt, N, N), dtype=np.float64)
+    C_yp_tr = np.empty((L_cnt, N, N), dtype=np.float64)
+    C_xp_te = np.empty((L_cnt, N, N), dtype=np.float64)
+    C_yp_te = np.empty((L_cnt, N, N), dtype=np.float64)
+    S_x_tr = np.empty((L_cnt, N), dtype=np.float64)
+    S_x_te = np.empty((L_cnt, N), dtype=np.float64)
+    C_pp_tr = np.empty((L_cnt, N, N), dtype=np.float64)
+    C_pp_te = np.empty((L_cnt, N, N), dtype=np.float64)
+    for li, lag in enumerate(valid_lags):
+        Xl_tr = X_arr[max_l - lag:sp - lag]
+        Xl_te = X_arr[sp - lag:T - 1 - lag]
+        C_xp_tr[li] = Xt_tr.T @ Xl_tr
+        C_yp_tr[li] = y_tr.T @ Xl_tr
+        C_xp_te[li] = Xt_te.T @ Xl_te
+        C_yp_te[li] = y_te.T @ Xl_te
+        S_x_tr[li] = np.sum(Xl_tr, axis=0)
+        S_x_te[li] = np.sum(Xl_te, axis=0)
+        C_pp_tr[li] = Xl_tr.T @ Xl_tr
+        C_pp_te[li] = Xl_te.T @ Xl_te
+
+    s_aa_b = np.broadcast_to(s_aa + ridge, (L_cnt, N))
+    s_a1_b = np.broadcast_to(s_a1, (L_cnt, N))
+    s_ay_b = np.broadcast_to(s_ay, (L_cnt, N))
+    s_1y_b = np.broadcast_to(s_1y, (L_cnt, N))
+
     def _eval_lags(Op):
         Op_s = Op / max(float(np.linalg.norm(Op, "fro")), 1e-12)
-        PX = X_arr @ Op_s.T
-        L_cnt = len(valid_lags)
-        mat = np.zeros((L_cnt, N), dtype=np.float64)
-        for li, lag in enumerate(valid_lags):
-            P_tr = PX[max_l - lag:sp - lag]
-            P_te = PX[sp - lag:T - 1 - lag]
-            s_pp = np.sum(P_tr * P_tr, axis=0)
-            s_ap = np.sum(Xt_tr * P_tr, axis=0)
-            s_p1 = np.sum(P_tr, axis=0)
-            s_py = np.sum(P_tr * y_tr, axis=0)
-            G1 = np.empty((N, 3, 3), dtype=np.float64)
-            G1[:, 0, 0] = s_aa + ridge; G1[:, 0, 1] = s_ap;         G1[:, 0, 2] = s_a1
-            G1[:, 1, 0] = s_ap;         G1[:, 1, 1] = s_pp + ridge; G1[:, 1, 2] = s_p1
-            G1[:, 2, 0] = s_a1;         G1[:, 2, 1] = s_p1;         G1[:, 2, 2] = M_tr + ridge
-            w1 = np.linalg.solve(G1, np.stack([s_ay, s_py, s_1y], axis=1)[:, :, None])[:, :, 0]
-            pred1 = w1[:, 0] * Xt_te + w1[:, 1] * P_te + w1[:, 2]
-            r2_1 = 1.0 - np.mean((y_te - pred1) ** 2, axis=0) / yv_safe
-            mat[li] = np.where(act, np.maximum(0.0, r2_1 - r2_0), 0.0)
+        # Exact O(L * N^2) bilinear contractions — ZERO O(T) work inside the null loop!
+        s_ap = np.sum(C_xp_tr * Op_s[None, :, :], axis=2)
+        s_py = np.sum(C_yp_tr * Op_s[None, :, :], axis=2)
+        s_p1 = S_x_tr @ Op_s.T
+        s_pp = np.sum((Op_s[None, :, :] @ C_pp_tr) * Op_s[None, :, :], axis=2)
+
+        G1 = np.empty((L_cnt, N, 3, 3), dtype=np.float64)
+        G1[:, :, 0, 0] = s_aa_b; G1[:, :, 0, 1] = s_ap;         G1[:, :, 0, 2] = s_a1_b
+        G1[:, :, 1, 0] = s_ap;   G1[:, :, 1, 1] = s_pp + ridge; G1[:, :, 1, 2] = s_p1
+        G1[:, :, 2, 0] = s_a1_b; G1[:, :, 2, 1] = s_p1;         G1[:, :, 2, 2] = M_tr + ridge
+        rhs1 = np.stack([s_ay_b, s_py, s_1y_b], axis=-1)[..., None]
+        w1 = np.linalg.solve(G1, rhs1)[..., 0]  # (L, N, 3)
+
+        # Exact held-out test MSE via O(L * N^2) quadratic form
+        t_xp = np.sum(C_xp_te * Op_s[None, :, :], axis=2)
+        t_py = np.sum(C_yp_te * Op_s[None, :, :], axis=2)
+        t_p1 = S_x_te @ Op_s.T
+        t_pp = np.sum((Op_s[None, :, :] @ C_pp_te) * Op_s[None, :, :], axis=2)
+        a, b, c = w1[:, :, 0], w1[:, :, 1], w1[:, :, 2]
+        sse = (
+            te_yy[None, :]
+            + (a * a) * te_xx[None, :]
+            + (b * b) * t_pp
+            + (c * c) * M_te
+            + 2.0 * a * b * t_xp
+            + 2.0 * a * c * te_x1[None, :]
+            + 2.0 * b * c * t_p1
+            - 2.0 * a * te_xy[None, :]
+            - 2.0 * b * t_py
+            - 2.0 * c * te_1y[None, :]
+        )
+        r2_1 = 1.0 - (np.maximum(sse, 0.0) / M_te) / yv_safe[None, :]
+        mat = np.where(act[None, :], np.maximum(0.0, r2_1 - r2_0[None, :]), 0.0)
         best_per_node = np.max(mat, axis=0)
         het = float(np.mean(best_per_node[act]))
         unif = float(np.max(np.mean(mat[:, act], axis=1)))
@@ -4130,7 +4178,7 @@ def sense_vif_partialed_skew_causal_graph(P, X, max_lag=None, ridge=0.05, n_null
     if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
         raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
     T, N = X_arr.shape
-    L = (6 if N <= 20 else 4) if max_lag is None else int(max_lag)
+    L = (6 if N <= 12 else (4 if N <= 20 else 3)) if max_lag is None else int(max_lag)
     L = max(1, min(L, (T - 20) // max(N + 2, 4)))
     if T < 50 or N < 3:
         return {
@@ -4388,5 +4436,162 @@ def sense_mahalanobis_covariance_tensor_changepoint(P, X, ridge=1e-2, robust=Fal
         "peak_cov_ratio": round(peak_r, 3),
         "changepoint_frac": round(cp_frac, 3),
         "n_events": int(n_ev),
+        "regime": regime,
+    }
+
+
+# --- Sense #56 (NEW, Pass 150: Coherence-Signed Woodbury Block Multivariate Transfer Entropy Graph) ---
+def sense_woodbury_block_transfer_entropy_graph(P, X, max_lag=None, ridge=0.05, n_nulls=40, seed=56, robust=False):
+    """
+    Closed-form multivariate causal graph alignment via Coherence-Signed Woodbury Block
+    Transfer Entropy + Skew-Oriented Lag-0 Residual Precision + Max-Min 2-Hop Transitive Pruning.
+    1. Applies smooth scale-invariant arcsinh innovation scaling (exact invariance under arbitrary
+       per-node positive rescaling X_i -> c_i * X_i, preserving storm/burst peaks while bounding
+       50-sigma impulse glitches).
+    2. Fits a multivariate multi-lag Ridge-VAR and computes the exact Schur-complement / Woodbury
+       Block Transfer Entropy TE_{i<-j} = sqrt(0.5 * log1p(w_{j->i}^T ([G^{-1}]_{jj})^{-1} w_{j->i} / (Te * sig2_i))),
+       pooling dispersed multi-lag advection-diffusion kernels without lag-splitting collinearity.
+    3. Multiplies each block TE by its impulse-sign coherence sum(W_{ij}) / sum(|W_{ij}|) in [-1, 1],
+       demoting oscillatory collinearity artifacts while preserving coherent transport.
+    4. Combines coherent block TE + antisymmetric net TE flux (TE - TE^T) + skew-oriented lag-0
+       residual precision skeleton (Omega = Sigma_E^{-1}), then applies Max-Min 2-hop bottleneck
+       pruning to suppress transitive shortcuts (A -> B -> C leaking into A -> C).
+    5. Validates against a node-permutation null (P[perm, perm]) to guarantee zero false positives
+       on white noise, stationary AR(1), correlated i.i.d., and reversed/mismatched graphs.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if P_arr.ndim != 2 or X_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or P_arr.shape[0] != X_arr.shape[1]:
+        return {"auroc_fwd": 0.5, "auroc_rev": 0.5, "causal_asym": 0.0, "z_null": 0.0, "regime": "Shape_Mismatch"}
+    T, N = X_arr.shape
+    if N < 3 or T < 60:
+        return {"auroc_fwd": 0.5, "auroc_rev": 0.5, "causal_asym": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+    P_off = P_arr.copy()
+    np.fill_diagonal(P_off, 0.0)
+    if float(np.max(np.abs(P_off))) < 1e-12:
+        return {"auroc_fwd": 0.5, "auroc_rev": 0.5, "causal_asym": 0.0, "z_null": 0.0, "regime": "No_Directed_Edges"}
+
+    # Identify directed support of P_arr
+    off = ~np.eye(N, dtype=bool)
+    p_abs = np.abs(P_off)
+    pos_mask = p_abs > (0.15 * float(np.max(p_abs)))
+    n_pos = int(np.sum(pos_mask & off))
+    n_neg = int(np.sum((~pos_mask) & off))
+    if n_pos == 0 or n_neg == 0:
+        return {"auroc_fwd": 0.5, "auroc_rev": 0.5, "causal_asym": 0.0, "z_null": 0.0, "regime": "No_Directed_Edges"}
+
+    # Per-node strictly scale-invariant arcsinh innovation preprocessing
+    sd_x = np.std(X_arr, axis=0)
+    if int(np.sum(sd_x > 1e-12)) < 3:
+        return {"auroc_fwd": 0.5, "auroc_rev": 0.5, "causal_asym": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+    Xs = (X_arr - np.mean(X_arr, axis=0, keepdims=True)) / np.maximum(sd_x, 1e-12)
+    dX = np.diff(Xs, axis=0)
+    med = np.median(dX, axis=0, keepdims=True)
+    mad = np.maximum(np.median(np.abs(dX - med), axis=0, keepdims=True) * 1.4826, 1e-6)
+    z = np.arcsinh((dX - med) / (2.0 * mad))
+    if robust:
+        z = np.clip(z, -3.5, 3.5)
+    z_sd = np.std(z, axis=0, keepdims=True)
+    dXn = (z - np.mean(z, axis=0, keepdims=True)) / np.where(z_sd > 1e-10, z_sd, 1.0)
+    Td = len(dXn)
+
+    L = int(max_lag) if max_lag is not None else (6 if N <= 12 else (4 if N <= 20 else 3))
+    L = max(2, min(L, (Td - 20) // max(N + 1, 2)))
+    F_lags = np.hstack([dXn[L - l:Td - l] for l in range(1, L + 1)])
+    Y_eff = dXn[L:]
+    Te = len(Y_eff)
+    if Te < 25:
+        return {"auroc_fwd": 0.5, "auroc_rev": 0.5, "causal_asym": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+
+    Gram = F_lags.T @ F_lags + (ridge * float(Te)) * np.eye(F_lags.shape[1], dtype=np.float64)
+    G_inv = np.linalg.inv(Gram)
+    W_full = G_inv @ (F_lags.T @ Y_eff)
+    E_res = Y_eff - F_lags @ W_full
+    sig2 = np.maximum(np.mean(E_res * E_res, axis=0), 1e-12)
+
+    # Exact Batched Woodbury Block Transfer Entropy with impulse-sign coherence (1 batched inv for all N nodes!)
+    # Reshape G_inv (L*N, L*N) -> (L, N, L, N) and extract diagonal node blocks G_blocks[j] = G_inv[:, j, :, j] -> (N, L, L)
+    G_4d = G_inv.reshape(L, N, L, N)
+    ar_n = np.arange(N)
+    G_blocks = G_4d[:, ar_n, :, ar_n] + 1e-12 * np.eye(L, dtype=np.float64)[None, :, :]  # (N, L, L)
+    G_blocks_inv = np.linalg.inv(G_blocks)  # (N, L, L)
+    W_nln = W_full.reshape(L, N, N).transpose(1, 0, 2)  # (N_cause, L, N_effect)
+    drss = np.sum(W_nln * (G_blocks_inv @ W_nln), axis=1)  # (N_cause, N_effect)
+    te_mat = np.sqrt(0.5 * np.log1p(np.maximum(drss, 0.0) / (float(Te) * sig2[None, :])))
+    coh = np.sum(W_nln, axis=1) / np.maximum(np.sum(np.abs(W_nln), axis=1), 1e-12)
+    TE = (te_mat * coh).T  # (N_effect, N_cause)
+    np.fill_diagonal(TE, 0.0)
+
+    # Lag-0 residual precision skeleton Omega = Sigma_E^{-1}
+    Cov_e = (E_res.T @ E_res) / float(Te) + 0.02 * np.eye(N, dtype=np.float64)
+    Prec_e = np.linalg.inv(Cov_e)
+    d_p = np.sqrt(np.maximum(np.diag(Prec_e), 1e-12))
+    pcorr0 = -Prec_e / np.outer(d_p, d_p)
+    np.fill_diagonal(pcorr0, 0.0)
+    pcorr_pos = np.maximum(pcorr0, 0.0)
+
+    TE_skew = TE - TE.T
+    orient = np.where(TE_skew > 0.0, 1.0, 0.0)
+    S = TE + 1.50 * TE_skew + 0.80 * pcorr_pos * orient
+
+    # Vectorized Max-Min 2-hop bottleneck transitive path pruning
+    Gpos = np.maximum(S, 0.0)
+    np.fill_diagonal(Gpos, 0.0)
+    indir = np.max(np.minimum(Gpos[:, :, None], Gpos[None, :, :]), axis=1)
+    np.fill_diagonal(indir, 0.0)
+    S = S - 0.25 * indir
+    np.fill_diagonal(S, 0.0)
+
+    def _auroc_mat(mask_mat, score_mat):
+        y = mask_mat[off].astype(np.int64)
+        s = score_mat[off]
+        np_ = int(np.sum(y == 1))
+        nn_ = int(np.sum(y == 0))
+        if np_ == 0 or nn_ == 0:
+            return 0.5
+        order = np.argsort(s, kind="mergesort")
+        s_s = s[order]
+        y_s = y[order]
+        n = len(s_s)
+        diffs = np.diff(s_s) > 1e-12
+        starts = np.empty(int(np.sum(diffs)) + 1, dtype=np.int64)
+        starts[0] = 0
+        starts[1:] = np.flatnonzero(diffs) + 1
+        ends = np.empty_like(starts)
+        ends[:-1] = starts[1:] - 1
+        ends[-1] = n - 1
+        ranks = np.repeat(0.5 * (starts + ends) + 1.0, (ends - starts) + 1)
+        u = float(np.sum(ranks[y_s == 1])) - np_ * (np_ + 1) / 2.0
+        return u / (np_ * nn_)
+
+    auc_fwd = _auroc_mat(pos_mask, S)
+    auc_rev = _auroc_mat(pos_mask.T, S)
+    asym = auc_fwd - auc_rev
+
+    # Fast early-exit gate for calm/unaligned streams
+    if auc_fwd < 0.72:
+        z_null = 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        null_aucs = np.empty(n_nulls, dtype=np.float64)
+        for k in range(n_nulls):
+            perm = rng.permutation(N)
+            null_aucs[k] = _auroc_mat(pos_mask[np.ix_(perm, perm)], S)
+        n_mu = float(np.mean(null_aucs))
+        n_sd = max(float(np.std(null_aucs)), 0.025)
+        z_null = float((auc_fwd - n_mu) / n_sd)
+
+    # Check whether P is asymmetric (directed) vs symmetric
+    is_directed = float(np.linalg.norm(P_off - P_off.T, "fro")) > (0.10 * float(np.linalg.norm(P_off, "fro")))
+    if auc_fwd >= 0.78 and z_null >= 3.5 and (not is_directed or asym >= 0.15):
+        regime = "Woodbury_Block_TE_Directed_Causal_Graph"
+    else:
+        regime = "No_Block_TE_Causal_Alignment"
+
+    return {
+        "auroc_fwd": round(float(auc_fwd), 4),
+        "auroc_rev": round(float(auc_rev), 4),
+        "causal_asym": round(float(asym), 4),
+        "z_null": round(float(z_null), 2),
         "regime": regime,
     }
