@@ -36,6 +36,14 @@ All `% RMS` columns report the relative root-mean-square error of the resolved k
 
 **A Priori Filtered-DNS & Honest Limitations ($48^3 \to 24^3$):** In developed isotropic decay (`43.5%` backscatter points) and transitional `2:1:1` shear (`48.5%` backscatter points), no positive-definite eddy-viscosity model ($\nu_t \ge 0$) can represent local backscatter ($\Pi^{\text{DNS}} < 0$), so all models sit in the standard pointwise correlation band ($r \approx 0.09\text{–}0.24$; `GI-Vreman-SVS-Boost` leads isotropic at $r = +0.202$). On isotropic decay, `GI-Vreman-SVS` (`2.81×`) and `GI-Vreman-SVS-Boost` (`3.49×`) cut `Vreman`/`WALE`/`Sigma`'s severe `10.4–10.7×` over-dissipation by 3–4×; on transitional `2:1:1` shear, `SVS` (`0.58×`) and `SVS-Boost` (`0.65×`) are mildly under-dissipative a priori compared to `Dynamic-Smag` (`1.27×`).
 
+### Cross-Scale Triad Law, Rotation–Intermittency & 4D Chiral Theorem (Passes 83–90)
+
+Band-pass and multi-dimensional ($d = 2, 3, 4, 5$) DNS audits against phase-randomized Gaussian nulls (identical $E(k)$, scrambled phases) establish the structural origin of the signed vortex-stretching invariant $\langle\sigma_{\text{VS}}\rangle$:
+
+- **Octave-Ratio Switch-On Law ($64^3$):** Narrow 2-shell bands yield $\langle\sigma_{\text{VS}}\rangle \approx 0.000\text{--}0.009$ across the entire spectrum; stretching switches on sharply at octave bandwidth $k_{\max}/k_{\min} \approx 2.0$ (`+0.0848` at ratio `2.20`, `+0.2512` at ratio `15.0`, random-phase null `~0.000`). Disjoint 2:1 pairs (`[4..6) U [8..10)`) jump to `+0.0652` vs. `+0.0115` for non-local 3.5:1 pairs (`5.7x` weaker), invariant across a `2.5x` viscosity change.
+- **Rotation–Intermittency Split ($\Omega_z = 3.0$):** Rotation suppresses quiet bulk-90% 2:1 triad stretching by `2.3x` (`+0.0476 -> +0.0205`), whereas intense vortex tubes (top 10% enstrophy) retain `+0.0903` (`4.4x` above the rotating bulk).
+- **3D Helical Collapse & Exact 4D $\mathfrak{so}(4)$ Chiral Theorem:** Projecting 3D velocity onto pure $h_+$ or $h_-$ collapses $\langle\sigma_{\text{VS}}\rangle$ by `98–100%` (`+0.2192 -> +0.0051 / +0.0018`); single cross-scale channels $h_+(L)+h_-(S)$ (`+0.0094`) remain `6.5x` below full (`+0.0612`), confirming both chiralities must coexist within scales. Lifting to exact **4D Navier–Stokes ($16^4$)** reveals the pointwise algebraic parent: under the 4D Hodge split $\Omega = \Omega^+ + \Omega^-$, self-dual and anti-self-dual stretching vanish identically ($\mathrm{Tr}((\Omega^+)^T S \Omega^+) = \tfrac{1}{4}|\Omega^+|^2\,\mathrm{Tr}(S) \equiv 0$), forcing **100.0%** of 4D stretching into cross-chiral $\Omega^+ \leftrightarrow \Omega^-$ coupling (verified in physical space: balanced $|\chi_4| < 0.25$ regions stretch `2.5–2.7x` harder than polarized $|\chi_4| > 0.60$ regions). Lifting to **5D ($8^5$)** confirms the Betchov ratio `1/3` (`0.3333`) still holds identically even where Hodge duality disappears.
+
 ## Quickstart
 
 ```bash
