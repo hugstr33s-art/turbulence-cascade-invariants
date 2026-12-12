@@ -89,6 +89,14 @@ Reproducible zero-HPC audit scripts for Passes 91–100 are bundled in [`audits/
   - During the entire early cascade ($t = 0.20 \to 1.20$), tube cores are **compressing** (median stretch $-0.064 \to -0.219$, $\text{NN} = 0.072\text{--}0.098$), while the surrounding non-normal shear halo ($\text{NN} = 0.75\text{--}0.85$) is already actively stretching vorticity ($+0.040 \to +0.263$).
   - The shear halo stays strictly ahead of tube cores at every timestep and **peaks earlier** ($t = 2.20$, median stretch $+0.424$) than global enstrophy and global $\langle\|T\|^2\rangle$ ($t = 2.40$).
 
+## Passes 101–102: 32³ & 4D (12⁴) Shear-Halo Universality and Isotropic Betti-1 Loop Factory
+
+- **3D ($32^3$) & 4D ($12^4$) Shear-Halo Universality (`audits/pass101_halo_nucleation_and_gauge_vortices.py`):** Scaling Taylor–Green 3D NS to $32^3$ ($
+u=0.010$) shows topological loops nucleating in the **non-normal shear halo** (`b1 = 8 -> 16`, $3.2	imes$ above null at $t=1.20$) while $|\omega|$ tube cores still have `b1 = 0` until $t=1.80$. In 4D NS ($12^4$), the 4D non-normal shear halo stretches at `+0.110 -> +0.619` ($6.3	imes$ stronger than 4D cores at $t=1.20$), confirming $d$-dimensional universality.
+- **Isotropic Random-Phase Stress Test (`audits/pass102_adversarial_log_su3_and_isotropic_halo.py`, 2 Seeds, Zero Symmetry):** Initializing $32^3$ 3D NS from unstructured isotropic Gaussian Fourier modes ($1 \le |k| \le 3.5$) removes the Taylor–Green negative early core stretch (proving that early core compression was symmetry-specific) while **confirming both universal Shear-Halo laws on both seeds**:
+  - The Non-Normal Shear Halo (`NN = 0.75–0.82`) beats Tube Cores (`NN = 0.30–0.52`) in vortex stretching by **$1.47	imes$–$2.34	imes$** at every timestep and **peaks $0.60$–$0.90$ time units before global enstrophy peaks** (`+1.038` at $t=0.60$ vs. $\langle|\omega|^2angle$ peak at $t=1.50$).
+  - At volume-matched top-6%, the Shear Halo generates **$1.5	imes$–$3.3	imes$ more Betti-1 loops than vorticity cores** (`b1 = 55` vs. `8` null [$6.9	imes$] on Seed 701; `b1 = 66` vs. `17` null [$3.9	imes$] on Seed 702).
+
 ## Companion Zero-HPC Labs
 
 - **[yang-mills-lattice-invariants](https://github.com/hugstr33s-art/yang-mills-lattice-invariants)** ([DOI: 10.5281/zenodo.25108949](https://doi.org/10.5281/zenodo.25108949)) — Pure-NumPy/SciPy 3D & 4D SU(N) lattice Yang–Mills laboratory (zero-gauge-fixing Casimir ratio $R_{\text{Cas}}$, Brown–Woch over-relaxation, finite-$T$ deconfinement split, center vortices, Dyson RMT, and topology).
