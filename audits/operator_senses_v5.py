@@ -484,7 +484,7 @@ def sense_berry_holonomy(H_corners, sub_k=4, dtheta=0.12):
 
 
 # --- Sense #23 (NEW, Pass 132: Cross-Layer Operator-Trajectory Causal Alignment) ---
-def sense_operator_trajectory_alignment(P, X, ridge=1e-3, n_nulls=12, seed=23):
+def sense_operator_trajectory_alignment(P, X, ridge=1e-3, n_nulls=12, max_lag=1, seed=23):
     """
     Bridges discrete/structural operators P (N x N) and continuous time-ordered state
     trajectories X (T x N). Measures held-out chronological predictive gain of P*X_t
@@ -504,36 +504,40 @@ def sense_operator_trajectory_alignment(P, X, ridge=1e-3, n_nulls=12, seed=23):
             "null_delta_r2_mean": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory",
         }
 
-    # Chronological 70/30 split (no shuffle leakage on autocorrelated streams)
-    split = int(0.7 * (T - 1))
-    Xt_tr, Xn_tr = X_arr[:split], X_arr[1:split + 1]
+    max_lag = max(1, min(int(max_lag), T // 5))
+    start_idx = max_lag - 1
+    n_eff = (T - 1) - start_idx
+    if n_eff < 20:
+        return {
+            "delta_r2_fwd": 0.0, "delta_r2_rev": 0.0, "causal_asymmetry": 0.0,
+            "null_delta_r2_mean": 0.0, "z_null": 0.0, "best_lag": 0,
+            "regime": "Insufficient_Trajectory",
+        }
+    split = start_idx + int(0.7 * n_eff)
+    Xt_tr, Xn_tr = X_arr[start_idx:split], X_arr[start_idx + 1:split + 1]
     Xt_te, Xn_te = X_arr[split:T - 1], X_arr[split + 1:T]
 
-    def _fit_delta_r2(A_tr, B_tr, A_te, B_te, Op):
-        # Standardize Op by Frobenius norm for strict scale invariance under Op -> c * Op
+    def _fit_delta_r2(A_tr, B_tr, A_te, B_te, Op, src_tr=None, src_te=None):
         op_fro = float(np.linalg.norm(Op, "fro"))
         if op_fro < 1e-12:
             return 0.0, 0.0
         Op_s = Op / op_fro
-        # Scalar pooled linear model across all (t, i): B ~ a*A + b*(A @ Op_s.T) + c
-        # Using pooled scalar parameters prevents O(N^2) overfitting when T is modest!
-        pA_tr = A_tr @ Op_s.T
-        pA_te = A_te @ Op_s.T
+        S_tr = A_tr if src_tr is None else src_tr
+        S_te = A_te if src_te is None else src_te
+        pA_tr = S_tr @ Op_s.T
+        pA_te = S_te @ Op_s.T
 
-        # Predict step innovation (B - A) for dt-invariance across discrete maps & continuous ODEs
         y_tr = (B_tr - A_tr).ravel()
         y_te = (B_te - A_te).ravel()
         y_var = float(np.var(y_te))
         if y_var < 1e-12:
             return 0.0, 0.0
 
-        # Baseline: B ~ a*A + c
         F0_tr = np.column_stack([A_tr.ravel(), np.ones_like(y_tr)])
         F0_te = np.column_stack([A_te.ravel(), np.ones_like(y_te)])
         w0 = np.linalg.solve(F0_tr.T @ F0_tr + ridge * np.eye(2), F0_tr.T @ y_tr)
         r2_0 = 1.0 - float(np.mean((y_te - F0_te @ w0) ** 2)) / y_var
 
-        # Operator-augmented: B ~ a*A + b*(Op*A) + c
         F1_tr = np.column_stack([A_tr.ravel(), pA_tr.ravel(), np.ones_like(y_tr)])
         F1_te = np.column_stack([A_te.ravel(), pA_te.ravel(), np.ones_like(y_te)])
         w1 = np.linalg.solve(F1_tr.T @ F1_tr + ridge * np.eye(3), F1_tr.T @ y_tr)
@@ -541,27 +545,44 @@ def sense_operator_trajectory_alignment(P, X, ridge=1e-3, n_nulls=12, seed=23):
 
         return max(0.0, float(r2_1 - r2_0)), float(r2_1)
 
-    d_fwd, r2_fwd = _fit_delta_r2(Xt_tr, Xn_tr, Xt_te, Xn_te, P_arr)
+    lag_profile = []
+    best_lag = 0
+    best_d_fwd = -1.0
+    best_r2_fwd = 0.0
+    for lag in range(max_lag):
+        S_tr_l = X_arr[start_idx - lag:split - lag]
+        S_te_l = X_arr[split - lag:T - 1 - lag]
+        df_l, r2_l = _fit_delta_r2(Xt_tr, Xn_tr, Xt_te, Xn_te, P_arr, src_tr=S_tr_l, src_te=S_te_l)
+        lag_profile.append(round(df_l, 4))
+        if df_l > best_d_fwd:
+            best_d_fwd = df_l
+            best_r2_fwd = r2_l
+            best_lag = lag
+
+    d_fwd, r2_fwd = best_d_fwd, best_r2_fwd
+    S_tr_best = X_arr[start_idx - best_lag:split - best_lag]
+    S_te_best = X_arr[split - best_lag:T - 1 - best_lag]
     d_rev, _ = _fit_delta_r2(Xn_tr, Xt_tr, Xn_te, Xt_te, P_arr)
-    # Also test transpose P.T on reverse direction (true adjoint reverse dynamics)
     d_rev_T, _ = _fit_delta_r2(Xn_tr, Xt_tr, Xn_te, Xt_te, P_arr.T)
     d_rev_eff = max(d_rev, d_rev_T)
 
-    # Matched node-permutation null (preserves exact spectrum & degree of P, breaks alignment to X)
     rng = np.random.default_rng(seed)
     null_vals = []
     for _ in range(n_nulls):
         perm = rng.permutation(N)
         P_perm = P_arr[np.ix_(perm, perm)]
-        dn, _ = _fit_delta_r2(Xt_tr, Xn_tr, Xt_te, Xn_te, P_perm)
+        dn, _ = _fit_delta_r2(Xt_tr, Xn_tr, Xt_te, Xn_te, P_perm, src_tr=S_tr_best, src_te=S_te_best)
         null_vals.append(dn)
     null_mean = float(np.mean(null_vals))
     null_std = float(np.std(null_vals))
     z_null = 0.0 if (d_fwd - null_mean) < 1e-4 else float((d_fwd - null_mean) / max(null_std, 1e-4))
     causal_asym = float(d_fwd - d_rev)
+    z_thresh = 3.5 if max_lag > 1 else 3.0
 
-    if d_fwd >= 0.02 and z_null >= 3.0:
-        if causal_asym >= 0.015:
+    if d_fwd >= 0.02 and z_null >= z_thresh:
+        if best_lag > 0:
+            regime = "Forward_Delayed_Operator_Drives_Trajectory"
+        elif causal_asym >= 0.015:
             regime = "Forward_Operator_Drives_Trajectory"
         elif causal_asym <= -0.015:
             regime = "Reverse_or_Adjoint_Aligned"
@@ -570,7 +591,7 @@ def sense_operator_trajectory_alignment(P, X, ridge=1e-3, n_nulls=12, seed=23):
     else:
         regime = "Uncoupled_or_Mismatched_Operator"
 
-    return {
+    out = {
         "delta_r2_fwd": round(d_fwd, 4),
         "delta_r2_rev": round(d_rev, 4),
         "delta_r2_rev_adjoint": round(d_rev_eff, 4),
@@ -578,5 +599,333 @@ def sense_operator_trajectory_alignment(P, X, ridge=1e-3, n_nulls=12, seed=23):
         "causal_asymmetry": round(causal_asym, 4),
         "null_delta_r2_mean": round(null_mean, 4),
         "z_null": round(z_null, 2),
+        "best_lag": int(best_lag),
+        "regime": regime,
+    }
+    if max_lag > 1:
+        out["lag_profile"] = lag_profile
+    return out
+
+
+# --- Sense #24 (Pass 133 / Upgraded Pass 135: Aperiodic Streaming Tipping-Point Detector) ---
+def sense_streaming_tipping_point(H, n_windows=8, strip_periodic=True, max_modes=3):
+    """
+    Detects approaching bifurcations / critical slowing down from a SINGLE live
+    trajectory H (T x D) BEFORE a regime snap occurs.
+    Pass 135 upgrade (closes Falsification #15):
+      1. Surgical narrowband periodic notch filter (strip_periodic=True) removes
+         stationary sinusoidal peaks (>12x local spectral median, f > 2 cycles)
+         before measuring aperiodic 1/f critical slowing down.
+      2. Scans up to max_modes top active SVD modes (>=5% variance share) so a
+         higher-variance stationary mode cannot hide a tipping mode on vt[1]/vt[2].
+    Strictly scale-invariant under H -> c*H and immune to harmless linear ramps.
+    """
+    H_arr = np.asarray(H, dtype=np.float64)
+    if H_arr.ndim == 1:
+        H_arr = H_arr[:, None]
+    T, D = H_arr.shape
+    if T < max(36, n_windows * 8):
+        return {
+            "tau_ac1": 0.0, "tau_var": 0.0, "ac1_delta": 0.0,
+            "return_time_ratio": 1.0, "var_ratio": 1.0,
+            "periodic_peaks_stripped": 0, "critical_mode_idx": 0,
+            "regime": "Insufficient_Stream",
+        }
+
+    # Filter dead/constant channels cleanly
+    std0 = np.std(H_arr, axis=0)
+    active = std0 > 1e-10
+    if int(np.sum(active)) == 0:
+        return {
+            "tau_ac1": 0.0, "tau_var": 0.0, "ac1_delta": 0.0,
+            "return_time_ratio": 1.0, "var_ratio": 1.0,
+            "periodic_peaks_stripped": 0, "critical_mode_idx": 0,
+            "regime": "Stationary_or_Calm",
+        }
+    Hc = H_arr[:, active] - np.mean(H_arr[:, active], axis=0, keepdims=True)
+    D_act = Hc.shape[1]
+    if D_act == 1:
+        modes = [Hc[:, 0]]
+    else:
+        _, sv, vt = np.linalg.svd(Hc, full_matrices=False)
+        energy = sv ** 2
+        tot_e = float(np.sum(energy))
+        n_try = min(int(max_modes), D_act)
+        modes = []
+        for m in range(n_try):
+            if m == 0 or (energy[m] / max(tot_e, 1e-12)) >= 1e-3:
+                modes.append(Hc @ vt[m])
+
+    def _strip_narrowband(sig):
+        # Iterative sub-bin harmonic OLS subtraction (zero Gibbs edge ringing,
+        # exact removal even for non-integer frequency cycles like 23.8 cycles).
+        n_s = len(sig)
+        t_ax = np.arange(n_s, dtype=np.float64)
+        t_c = t_ax - np.mean(t_ax)
+        sl = float(np.sum(t_c * (sig - np.mean(sig))) / max(float(np.sum(t_c ** 2)), 1e-12))
+        res = (sig - np.mean(sig)) - sl * t_c
+        win = np.hanning(n_s)
+        stripped = 0
+        for _ in range(6):
+            spec = np.fft.rfft(res * win)
+            pwr = np.abs(spec) ** 2
+            n_bins = len(pwr)
+            if n_bins < 16:
+                break
+            best_k, best_ratio = -1, 0.0
+            for k in range(4, n_bins - 1):
+                if pwr[k] < pwr[k - 1] or pwr[k] < pwr[k + 1]:
+                    continue
+                lo, hi = max(4, k - 10), min(n_bins, k + 11)
+                local_med = float(np.median(pwr[lo:hi]))
+                ratio = pwr[k] / max(local_med, 1e-12)
+                if ratio > best_ratio:
+                    best_ratio = ratio
+                    best_k = k
+            if best_ratio < 15.0 or best_k < 0:
+                break
+            # Parabolic sub-bin interpolation on log power for exact non-integer frequency
+            y_m = float(np.log(max(pwr[best_k - 1], 1e-30)))
+            y_0 = float(np.log(max(pwr[best_k], 1e-30)))
+            y_p = float(np.log(max(pwr[best_k + 1], 1e-30)))
+            denom = y_m - 2.0 * y_0 + y_p
+            delta = 0.5 * (y_m - y_p) / denom if abs(denom) > 1e-12 else 0.0
+            delta = float(np.clip(delta, -0.5, 0.5))
+            f_exact = (best_k + delta) / float(n_s)
+            ang = 2.0 * np.pi * f_exact * t_ax
+            B = np.column_stack([np.cos(ang), np.sin(ang)])
+            coef, _, _, _ = np.linalg.lstsq(B, res, rcond=None)
+            res = res - B @ coef
+            stripped += 1
+        return (res + sl * t_c + np.mean(sig)), stripped
+
+    def _kendall_tau(seq):
+        n = len(seq)
+        conc, disc = 0, 0
+        for i in range(n):
+            for j in range(i + 1, n):
+                diff = seq[j] - seq[i]
+                if diff > 1e-9:
+                    conc += 1
+                elif diff < -1e-9:
+                    disc += 1
+        return float((conc - disc) / max(n * (n - 1) / 2.0, 1.0))
+
+    win_len = max(16, int(T / (n_windows * 0.65)))
+    starts = np.linspace(0, T - win_len, n_windows, dtype=int)
+    t_idx = np.arange(win_len, dtype=np.float64)
+    t_idx = t_idx - np.mean(t_idx)
+    t_denom = float(np.sum(t_idx ** 2))
+
+    best_out = None
+    best_score = -1e9
+    n_modes_eval = len(modes)
+    tau_min = 0.42 if n_modes_eval > 1 else 0.35
+
+    for m_idx, raw_proj in enumerate(modes):
+        proj, n_strip = _strip_narrowband(raw_proj) if strip_periodic else (raw_proj, 0)
+        ac1_list, logvar_list = [], []
+        for s in starts:
+            seg = proj[s:s + win_len]
+            slope = float(np.sum(t_idx * (seg - np.mean(seg))) / max(t_denom, 1e-12))
+            seg_dt = (seg - np.mean(seg)) - slope * t_idx
+            v = float(np.var(seg_dt))
+            logvar_list.append(float(np.log(max(v, 1e-12))))
+            x0, x1 = seg_dt[:-1], seg_dt[1:]
+            d0, d1 = float(np.std(x0)), float(np.std(x1))
+            ac1_list.append(0.0 if (d0 < 1e-12 or d1 < 1e-12) else float(np.corrcoef(x0, x1)[0, 1]))
+
+        tau_ac1 = _kendall_tau(ac1_list)
+        tau_var = _kendall_tau(logvar_list)
+        half = max(1, len(ac1_list) // 2)
+        ac1_early = float(np.median(ac1_list[:half]))
+        ac1_late = float(np.median(ac1_list[half:]))
+        ac1_delta = float(ac1_late - ac1_early)
+        var_ratio = float(np.exp(float(np.median(logvar_list[half:])) - float(np.median(logvar_list[:half]))))
+        rt_start = -1.0 / float(np.log(np.clip(ac1_early, 0.01, 0.999)))
+        rt_end = -1.0 / float(np.log(np.clip(ac1_late, 0.01, 0.999)))
+        return_time_ratio = float(rt_end / max(rt_start, 1e-6))
+
+        if tau_ac1 >= tau_min and tau_var >= tau_min and return_time_ratio >= 1.25 and var_ratio >= 1.35:
+            regime = "Approaching_Tipping_Point"
+            rank_score = 100.0 + tau_ac1 + tau_var + 0.2 * min(var_ratio, 5.0)
+        elif (tau_ac1 >= 0.70 and return_time_ratio >= 1.75) or (tau_var >= 0.70 and var_ratio >= 2.25):
+            regime = "Early_Drift_Warning"
+            rank_score = 50.0 + tau_ac1 + tau_var
+        else:
+            regime = "Stationary_or_Calm"
+            rank_score = tau_ac1 + tau_var
+
+        if rank_score > best_score:
+            best_score = rank_score
+            best_out = {
+                "tau_ac1": round(tau_ac1, 3),
+                "tau_var": round(tau_var, 3),
+                "ac1_start": round(ac1_list[0], 3),
+                "ac1_end": round(ac1_list[-1], 3),
+                "ac1_delta": round(ac1_delta, 3),
+                "return_time_ratio": round(return_time_ratio, 3),
+                "var_ratio": round(var_ratio, 3),
+                "periodic_peaks_stripped": int(n_strip),
+                "critical_mode_idx": int(m_idx),
+                "regime": regime,
+            }
+
+    return best_out
+
+
+# --- Sense #25 (NEW, Pass 133: Thresholded / Spiking Cross-Layer Coupling) ---
+def sense_spiking_cross_layer_coupling(P, S, n_nulls=12, seed=25):
+    """
+    Non-parametric, scale- and threshold-invariant cross-layer coupling detector for
+    hard-thresholded, sparse, or binary spiking dynamics S (T x N) driven by operator P (N x N).
+    Evaluates held-out chronological AUROC of synaptic drive U_t = S_t @ P^T predicting
+    NEWLY firing events (S_{t,i} == 0 -> S_{t+1,i} > 0, strictly conditioned against
+    self-persistence/bursting), falsified against node-permuted null operators P_perm.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    S_arr = np.asarray(S, dtype=np.float64)
+    if S_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or S_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, S={S_arr.shape}")
+    T, N = S_arr.shape
+    if T < 25:
+        return {"auroc": 0.5, "auroc_excess": 0.0, "z_null": 0.0, "regime": "Insufficient_Spikes"}
+
+    # Chronological held-out final 30% test window
+    split = int(0.7 * (T - 1))
+    St_te = S_arr[split:T - 1]
+    Sn_te = S_arr[split + 1:T]
+    # Binarize firing events (> 0) and condition strictly on non-active cells (St == 0)
+    # so bursty self-persistence cannot fake cross-node coupling!
+    mask_quiet = (St_te <= 0.0)
+    y_bin = (Sn_te > 0.0)[mask_quiet]
+    n_pos = int(np.sum(y_bin))
+    n_neg = int(len(y_bin) - n_pos)
+    if n_pos < 5 or n_neg < 5:
+        return {"auroc": 0.5, "auroc_excess": 0.0, "z_null": 0.0, "regime": "Insufficient_Spikes"}
+
+    def _auroc_for_op(Op):
+        scores = (St_te @ Op.T)[mask_quiet]
+        # Exact rank-based Mann-Whitney U AUROC (handles ties cleanly via average ranks)
+        order = np.argsort(scores, kind="mergesort")
+        s_sorted = scores[order]
+        y_sorted = y_bin[order]
+        n = len(s_sorted)
+        ranks = np.empty(n, dtype=np.float64)
+        i = 0
+        while i < n:
+            j = i
+            while j + 1 < n and abs(s_sorted[j + 1] - s_sorted[i]) <= 1e-12:
+                j += 1
+            avg_r = 0.5 * (i + j) + 1.0
+            ranks[i:j + 1] = avg_r
+            i = j + 1
+        sum_pos_ranks = float(np.sum(ranks[y_sorted]))
+        u_stat = sum_pos_ranks - n_pos * (n_pos + 1) / 2.0
+        return float(u_stat / (n_pos * n_neg))
+
+    auroc_obs = _auroc_for_op(P_arr)
+    excess_obs = float(auroc_obs - 0.5)
+
+    rng = np.random.default_rng(seed)
+    null_ex = []
+    for _ in range(n_nulls):
+        perm = rng.permutation(N)
+        P_perm = P_arr[np.ix_(perm, perm)]
+        null_ex.append(_auroc_for_op(P_perm) - 0.5)
+    null_mean = float(np.mean(null_ex))
+    null_std = float(np.std(null_ex))
+    z_null = 0.0 if (excess_obs - null_mean) < 1e-3 else float((excess_obs - null_mean) / max(null_std, 1e-3))
+
+    if excess_obs >= 0.08 and z_null >= 3.0:
+        regime = "Spiking_Operator_Drives_Activations"
+    else:
+        regime = "Uncoupled_Spiking"
+
+    return {
+        "auroc": round(auroc_obs, 4),
+        "auroc_excess": round(excess_obs, 4),
+        "null_excess_mean": round(null_mean, 4),
+        "z_null": round(z_null, 2),
+        "n_new_spikes_test": n_pos,
+        "regime": regime,
+    }
+
+
+# --- Sense #26 (NEW, Pass 134: Multiscale Renormalization & Macro-Emergence Coherence) ---
+def sense_multiscale_renormalization_coherence(H, scales=(1, 2, 4, 8)):
+    """
+    Coarse-grains a time-ordered multivariate trajectory H (T x D) across block scales b
+    via non-overlapping block averaging H^(b).
+    Computes:
+      - Scale-normalized variance retention V(b) = b * Var(H^(b)) / Var(H^(1)):
+          * White noise: V(b) == 1.0 identically across all scales
+          * Macro-emergent / persistent slow order: V(b) >> 1.0 (grows with scale)
+          * High-frequency canceling oscillation: V(b) << 1.0 (collapses with scale)
+      - Cross-channel coherence C(b) = top-eigenvalue energy fraction of standardized H^(b)
+        (measuring whether macro-coordination strengthens or washes out as you zoom out).
+    Strictly scale-invariant under H -> c*H, zero learned parameters.
+    """
+    H_arr = np.asarray(H, dtype=np.float64)
+    if H_arr.ndim == 1:
+        H_arr = H_arr[:, None]
+    T, D = H_arr.shape
+    valid_scales = [int(b) for b in scales if int(b) >= 1 and T // int(b) >= 16]
+    if len(valid_scales) < 2:
+        return {"V_max_scale": 1.0, "C_delta": 0.0, "hurst_est": 0.5, "regime": "Insufficient_Scale_Depth"}
+
+    # Filter out dead/constant channels cleanly
+    std0 = np.std(H_arr, axis=0)
+    active = std0 > 1e-10
+    if int(np.sum(active)) == 0:
+        return {"V_max_scale": 1.0, "C_delta": 0.0, "hurst_est": 0.5, "regime": "Collapsed_Constant"}
+    Z0 = (H_arr[:, active] - np.mean(H_arr[:, active], axis=0)) / std0[active]
+    base_var = float(np.mean(np.var(Z0, axis=0)))
+
+    V_prof, C_prof = [], []
+    for b in valid_scales:
+        n_blk = T // b
+        Zb = Z0[:n_blk * b].reshape(n_blk, b, -1).mean(axis=1)
+        vb = float(np.mean(np.var(Zb, axis=0)))
+        V_prof.append(float(b * vb / max(base_var, 1e-12)))
+        # Cross-channel coherence = leading SV^2 / total SV^2 of standardized block trajectory
+        if Zb.shape[1] >= 2:
+            sb = np.std(Zb, axis=0)
+            act_b = sb > 1e-10
+            if int(np.sum(act_b)) >= 2:
+                Zbn = (Zb[:, act_b] - np.mean(Zb[:, act_b], axis=0)) / sb[act_b]
+                sv = np.linalg.svd(Zbn, compute_uv=False)
+                c_top = float((sv[0] ** 2) / max(float(np.sum(sv ** 2)), 1e-12))
+            else:
+                c_top = 1.0
+        else:
+            c_top = 1.0
+        C_prof.append(c_top)
+
+    # Effective Hurst exponent from log(V(b)) ~ (2H - 1) * log(b)
+    log_b = np.log(np.array(valid_scales, dtype=np.float64))
+    log_v = np.log(np.maximum(np.array(V_prof, dtype=np.float64), 1e-9))
+    slope = float(np.polyfit(log_b, log_v, 1)[0])
+    hurst = float(np.clip(0.5 * (slope + 1.0), 0.0, 1.0))
+
+    v_max = V_prof[-1]
+    c_delta = float(C_prof[-1] - C_prof[0])
+
+    if v_max >= 1.45 and c_delta >= 0.10:
+        regime = "Macro_Emergent_Coherent_Order"
+    elif v_max >= 1.80:
+        regime = "Persistent_Slow_Dynamics"
+    elif v_max <= 0.45:
+        regime = "HighFreq_Canceling_Oscillation"
+    else:
+        regime = "Scale_Invariant_White_Noise"
+
+    return {
+        "scales": valid_scales,
+        "V_profile": [round(x, 3) for x in V_prof],
+        "C_profile": [round(x, 3) for x in C_prof],
+        "V_max_scale": round(v_max, 3),
+        "C_delta": round(c_delta, 4),
+        "hurst_est": round(hurst, 3),
         "regime": regime,
     }

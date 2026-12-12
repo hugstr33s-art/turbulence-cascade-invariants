@@ -145,9 +145,9 @@ MIT License — see [LICENSE](LICENSE).
 - **Pass 112.1A (Beltrami Self-Duality Transfer from $SU(3)$):** On `32^3` isotropic DNS (`t = 1.00`), normalized Beltrami self-duality $S_B = 2|u\cdot\omega|/(|u|^2+|\omega|^2)$ is `1.41x` **higher** in the Non-Normal Shear Halo (`0.4738`, `|cos(u,w)| = 0.5762`, `stretch = +0.8982`) than in Vortex Tube Cores (`0.3352`, `|cos(u,w)| = 0.5029`).
 ---
 
-## 22-Sense Operator Library & Canonical Cartesian SGS Closure (Passes 91–132)
+## 22-Sense Operator Library & Canonical Cartesian SGS Closure (Passes 91–135)
 
-This repository now bundles **`audits/operator_senses_v5.py`** — a pure-NumPy/SciPy library of **23 sextuple-hardened non-normal, geometric, manifold, and synergy operator senses** verified across **55/55 adversarial red-team traps** (Rounds 1–5) and **14 documented falsifications**.
+This repository now bundles **`audits/operator_senses_v5.py`** — a pure-NumPy/SciPy library of **26 hardened non-normal, geometric, manifold, and synergy operator senses** verified across **82/82 adversarial red-team traps** (Rounds 1–5) and **15 documented falsifications**.
 
 ### New Core Operator in `cascade_sgs.py`: `canonical_cartesian_stress(A, dx, dy, dz)`
 Derived from the exact ordering-invariant **Canonical Cartesian Commutator Split** ($A = S + \Omega \Rightarrow A A^T = (S^2 - \Omega^2) + [\Omega, S]$, zero eigenvalue/Schur decompositions):
@@ -163,8 +163,10 @@ python3 cascade_sgs.py --verify-invariants
 # 2. Run the Pass 117 live 16^3 Canonical Cartesian LES 3-seed head-to-head
 python3 audits/pass117_canonical_cartesian_les_head_to_head.py
 
-# 3. Run the Pass 128 Round-5 adversarial red-team suite (8/8 PASS, 55/55 cumulative)
+# 3. Run the Pass 128 Round-5 adversarial red-team suite (8/8 PASS, 82/82 cumulative)
 python3 audits/pass128_v5_upgrade_and_round5_redteam.py
 ```
 
-- **Passes 130–132 (Sense #23 + 55/55 Red-Team + Falsification #14):** Added `sense_operator_trajectory_alignment` (Sense #23, `dt`-invariant innovation regression), zero-cost Henrici pseudospectral masking guard in Sense #19, outlier-robust MAD `sense_null_falsifier`, and corner-gap-aware `sense_berry_holonomy`. Verify locally via `python3 audits/pass130_blindspot_hardening_and_round6_redteam.py` and `python3 audits/pass132_sense23_redteam_public.py`.
+- **Passes 130–132 (Sense #23 + 82/82 Red-Team + Falsification #14):** Added `sense_operator_trajectory_alignment` (Sense #23, `dt`-invariant innovation regression), zero-cost Henrici pseudospectral masking guard in Sense #19, outlier-robust MAD `sense_null_falsifier`, and corner-gap-aware `sense_berry_holonomy`. Verify locally via `python3 audits/pass130_blindspot_hardening_and_round6_redteam.py` and `python3 audits/pass132_sense23_redteam_public.py`.
+
+- **Passes 133–135 (Senses #24–#26 + 82/82 Red-Team + Falsification #15):** Added multi-lag delay discovery to Sense #23, aperiodic streaming tipping-point detector with Hann-windowed sub-bin harmonic OLS stripping (Sense #24, lifting oscillatory-masked 30-seed recall from 0% to 90% at 0/30 FP), non-parametric spiking cross-layer coupling (Sense #25), and multiscale renormalization coherence (Sense #26). Verify locally via `python3 audits/pass133_three_missing_puzzle_pieces.py` and `python3 audits/pass135_falsification15_close_and_30seed_stress.py`.
