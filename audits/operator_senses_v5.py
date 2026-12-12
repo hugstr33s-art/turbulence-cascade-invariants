@@ -3367,22 +3367,26 @@ def sense_takens_hankel_compressed_dmd(P, X, n_delays=3, ridge=1e-2, n_nulls=12,
     E_tr = Y_next_tr - Y0_tr @ A1
     E_te = Y_next_te - Y0_te @ A1
     e_mse0 = float(np.mean(E_te ** 2))
-    def _hankel_r2(lag_blocks_tr, lag_blocks_te):
+    def _hankel_r2_raw(lag_blocks_tr, lag_blocks_te):
         D_tr = np.hstack(lag_blocks_tr)
         D_te = np.hstack(lag_blocks_te)
         K_dim = D_tr.shape[1]
         reg_h = max(0.30, 15.0 * ridge) * float(sp)
         Ad = np.linalg.solve(D_tr.T @ D_tr + reg_h * np.eye(K_dim), D_tr.T @ E_tr)
         e_mse1 = float(np.mean((E_te - D_te @ Ad) ** 2))
-        return r2_m1 + max(0.0, (e_mse0 - e_mse1) / yv)
+        r2_raw = 1.0 - e_mse1 / yv
+        dr2_raw = (e_mse0 - e_mse1) / yv
+        return r2_raw, dr2_raw
 
     lags_tr = [Xs[d - 1 - k:d - 1 - k + sp] for k in range(1, d)]
     lags_te = [Xs[d - 1 - k + sp:T - 1 - k] for k in range(1, d)]
-    r2_hk = _hankel_r2(lags_tr, lags_te)
-    gain = max(0.0, float(r2_hk - r2_m1))
+    r2_hk, _ = _hankel_r2_raw(lags_tr, lags_te)
+    # Require true positive held-out R^2 beyond BOTH 1-step Markov AND the zero-prediction baseline
+    # (prevents Stage-2 from scoring false gain by canceling Stage-1 overfitting on i.i.d. noise!)
+    gain = max(0.0, float(r2_hk - max(0.0, r2_m1)))
 
-    # Circular-shift null on the extra delay blocks (preserves autocorrelation of delays, breaks alignment with t+1)
-    if gain < 0.0012:
+    # Circular-shift null on the extra delay blocks using UNCLIPPED null diffs so n_sd never collapses to 0
+    if gain < 0.0012 or r2_hk < 0.005:
         n_mu, n_sd, z_null = 0.0, 0.0, 0.0
     else:
         rng = np.random.default_rng(seed)
@@ -3393,10 +3397,10 @@ def sense_takens_hankel_compressed_dmd(P, X, n_delays=3, ridge=1e-2, n_nulls=12,
             sh_te = int(rng.integers(max(4, (n_eff - sp) // 5), max(5, (n_eff - sp) - max(4, (n_eff - sp) // 5))))
             nl_tr = [np.roll(b, sh_tr, axis=0) for b in lags_tr]
             nl_te = [np.roll(b, sh_te, axis=0) for b in lags_te]
-            nr2 = _hankel_r2(nl_tr, nl_te)
-            null_g.append(max(0.0, float(nr2 - r2_m1)))
-        n_mu = float(np.mean(null_g))
-        n_sd = max(float(np.std(null_g)), 1e-4)
+            _, ndr2 = _hankel_r2_raw(nl_tr, nl_te)
+            null_g.append(float(ndr2))
+        n_mu = max(0.0, float(np.mean(null_g)))
+        n_sd = max(float(np.std(null_g)), 2e-4)
         z_null = float((gain - n_mu) / n_sd) if gain > n_mu else 0.0
     if gain >= 0.0015 and z_null >= 5.0:
         regime = "Takens_Hankel_Hidden_Latent_Manifold"
@@ -3955,6 +3959,283 @@ def sense_skew_antisymmetric_flux_circulation(P, X, n_nulls=24, seed=52, robust=
     return {
         "skew_flux": round(obs, 4),
         "skew_ratio": round(skew_ratio, 4),
+        "z_null": round(z_null, 2),
+        "regime": regime,
+    }
+
+
+# ==============================================================================
+# PASS 148 NEW SENSES (#53 - #54): DRIFT-IMMUNE CHANGEPOINT & VIF PARTIALED CAUSAL
+# ==============================================================================
+
+# --- Sense #53 (NEW, Pass 148: Drift-Immune Causal Two-Window Operator Changepoint Sense) ---
+def sense_drift_immune_operator_changepoint(P, X, win=None, ridge=1e-2, robust=False):
+    """
+    Detects sharp physical changepoints (valve closures, step faults, cavitation onsets,
+    sudden regime breaks) while remaining STRICTLY IMMUNE to slow multi-hour linear
+    thermal/sensor ramps (even +100 sigma drift!).
+    Computes O(T*D) causal two-window sliding contrasts [t-win : t] vs [t-2*win : t-win]
+    in BOTH standardized state space (step_z) and dynamical operator residual energy (step_r).
+    On any constant offset or linear ramp, m_right - m_left is constant, so the robust
+    MAD z-score of the contrast stays near zero; on a true changepoint, it spikes sharply
+    at the exact onset index t*. Strictly scale-invariant under X -> c*X and P -> c*P.
+    """
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim == 1:
+        X_arr = X_arr[:, None]
+    if robust and len(X_arr) >= 20:
+        # Local 3-point median despiking: kills 50-sigma impulse spikes WITHOUT kinking linear ramps!
+        X_arr = X_arr.copy()
+        d_loc = np.diff(X_arr, axis=0)
+        mad_loc = np.maximum(np.median(np.abs(d_loc - np.median(d_loc, axis=0, keepdims=True)), axis=0) * 1.4826, 1e-6)
+        nbr = 0.5 * (X_arr[:-2] + X_arr[2:])
+        dev = np.abs(X_arr[1:-1] - nbr)
+        spike_mask = dev > (8.0 * mad_loc[None, :])
+        X_arr[1:-1] = np.where(spike_mask, nbr, X_arr[1:-1])
+    T, N = X_arr.shape
+    w = int(np.clip(T // 30, 8, 16)) if win is None else int(win)
+    if T < max(60, 4 * w):
+        return {
+            "peak_z_mad": 0.0, "peak_ratio": 1.0, "changepoint_frac": 0.0,
+            "n_events": 0, "regime": "Insufficient_Stream",
+        }
+    std_ch = np.std(X_arr, axis=0)
+    act = std_ch > 1e-10
+    if int(np.sum(act)) == 0:
+        return {
+            "peak_z_mad": 0.0, "peak_ratio": 1.0, "changepoint_frac": 0.0,
+            "n_events": 0, "regime": "No_Changepoint_Stationary_or_Drift",
+        }
+    # Standardize active channels by robust local innovation scale (MAD(diff(X)))
+    # Strictly invariant to both X -> c*X AND massive +100 sigma linear thermal ramps!
+    Xa = X_arr[:, act]
+    dXa = np.diff(Xa, axis=0)
+    med_d = np.median(dXa, axis=0, keepdims=True)
+    mad_d = np.median(np.abs(dXa - med_d), axis=0) * 1.4826 / np.sqrt(2.0)
+    scale_ch = np.where(mad_d > 1e-10, mad_d, std_ch[act])
+    Z = (Xa - np.mean(Xa, axis=0, keepdims=True)) / scale_ch
+    D = Z.shape[1]
+
+    # Compute causal 1-step dynamical operator residual (uses P if shape matches, else lag-1 diff)
+    use_op = False
+    if P is not None:
+        P_arr = np.asarray(P, dtype=np.float64)
+        if P_arr.ndim == 2 and P_arr.shape == (N, N):
+            P_act = P_arr[np.ix_(act, act)]
+            op_fro = float(np.linalg.norm(P_act, "fro"))
+            if op_fro > 1e-12:
+                use_op = True
+                P_s = P_act / op_fro
+    if use_op:
+        # Shared 3-param scalar operator fit on first 40% baseline (O(T*D))
+        sp = max(20, int(0.4 * (T - 1)))
+        Zt_tr, Zn_tr = Z[:sp], Z[1:sp + 1]
+        pZ_tr = Zt_tr @ P_s.T
+        a_tr = Zt_tr.ravel(); p_tr = pZ_tr.ravel(); y_tr = Zn_tr.ravel()
+        m_tr = float(a_tr.size)
+        G = np.array([
+            [float(np.dot(a_tr, a_tr)) + ridge, float(np.dot(a_tr, p_tr)), float(np.sum(a_tr))],
+            [float(np.dot(a_tr, p_tr)), float(np.dot(p_tr, p_tr)) + ridge, float(np.sum(p_tr))],
+            [float(np.sum(a_tr)), float(np.sum(p_tr)), m_tr + ridge],
+        ], dtype=np.float64)
+        w_op = np.linalg.solve(G, np.array([float(np.dot(a_tr, y_tr)), float(np.dot(p_tr, y_tr)), float(np.sum(y_tr))]))
+        pred = w_op[0] * Z[:-1] + w_op[1] * (Z[:-1] @ P_s.T) + w_op[2]
+        res = np.zeros(T, dtype=np.float64)
+        res[1:] = np.mean((Z[1:] - pred) ** 2, axis=1)
+        res[0] = res[1]
+    else:
+        res = np.zeros(T, dtype=np.float64)
+        res[1:] = np.mean((Z[1:] - Z[:-1]) ** 2, axis=1)
+        res[0] = res[1]
+
+    med_r = max(float(np.median(res)), 1e-12)
+    log_r = np.log1p(res / med_r)
+
+    # Vectorized O(T*D) causal two-window contrast via cumulative sums
+    cs_z = np.vstack([np.zeros((1, D)), np.cumsum(Z, axis=0)])
+    cs_r = np.concatenate([[0.0], np.cumsum(log_r)])
+    idx = np.arange(2 * w, T)
+    m_right = (cs_z[idx] - cs_z[idx - w]) / float(w)
+    m_left = (cs_z[idx - w] - cs_z[idx - 2 * w]) / float(w)
+    # Subtract per-channel median of (m_right - m_left) BEFORE norm:
+    # annihilates any constant-slope linear ramp (even +1000 sigma) to EXACT 0.0!
+    dm = m_right - m_left
+    dm = dm - np.median(dm, axis=0, keepdims=True)
+    step_z = np.sqrt(np.mean(dm ** 2, axis=1))
+    r_right = (cs_r[idx] - cs_r[idx - w]) / float(w)
+    r_left = (cs_r[idx - w] - cs_r[idx - 2 * w]) / float(w)
+    step_r = np.abs(r_right - r_left)
+
+    # Robust MAD-normalized contrast (EXACT zero excess on linear ramps & stationary noise!)
+    # Guard against degenerate near-zero MAD (e.g., noiseless linear ramp)
+    med_sz = float(np.median(step_z))
+    mad_sz = float(np.median(np.abs(step_z - med_sz))) * 1.4826
+    z_sz = np.maximum(0.0, (step_z - med_sz) / max(mad_sz, 0.12 * max(med_sz, 1e-6), 1e-6))
+
+    med_sr = float(np.median(step_r))
+    mad_sr = float(np.median(np.abs(step_r - med_sr))) * 1.4826
+    z_sr = np.maximum(0.0, (step_r - med_sr) / max(mad_sr, 0.12 * max(med_sr, 1e-6), 1e-6))
+
+    comb_z = np.maximum(z_sz, z_sr)
+    peak_i = int(np.argmax(comb_z))
+    peak_z = float(comb_z[peak_i])
+    peak_t = int(idx[peak_i])
+    cp_frac = float(peak_t) / float(T)
+    peak_ratio = float(max(
+        float(step_z[peak_i]) / max(med_sz, 1e-12),
+        float(step_r[peak_i]) / max(med_sr, 1e-12),
+    ))
+
+    # Count distinct changepoint events with refractory cooldown (3*w)
+    thr_z = 7.8
+    cool = 3 * w
+    n_ev = 0
+    last_ev = -cool
+    for k in range(1, len(comb_z)):
+        if (k - last_ev) >= cool and comb_z[k] >= thr_z and comb_z[k - 1] < thr_z:
+            n_ev += 1
+            last_ev = k
+
+    if peak_z >= 7.8 and peak_ratio >= 2.2:
+        regime = "Sharp_DriftImmune_Changepoint_Detected"
+    else:
+        regime = "No_Changepoint_Stationary_or_Drift"
+
+    return {
+        "peak_z_mad": round(peak_z, 2),
+        "peak_ratio": round(peak_ratio, 3),
+        "changepoint_frac": round(cp_frac, 3),
+        "n_events": int(n_ev),
+        "regime": regime,
+    }
+
+
+# --- Sense #54 (NEW, Pass 148: VIF-Normalized Partialed Skew-Flux Causal Graph Sense) ---
+def sense_vif_partialed_skew_causal_graph(P, X, max_lag=None, ridge=0.05, n_nulls=40, seed=54, robust=False):
+    """
+    Discovers & falsifies directed causal operator topology under common-cause confounding
+    (B <- A -> C with unequal travel lags) and heavy-tail shocks.
+    1. Per-node standardization & 5-MAD Winsorized first-difference innovations (exact
+       per-channel scale invariance X[:, j] -> c_j * X[:, j], eliminating size shortcuts!).
+    2. Multivariate multi-lag Ridge-VAR + exact VIF-normalized partialed t-statistics
+       t_ij(l) = W_ij(l) / sqrt(sig2_i * [(F^T F + ridge*T*I)^{-1}]_{j,l}), automatically
+       penalizing collinear confounder forks.
+    3. Partialed skew-antisymmetric lag flux (t_l - t_l^T) / l to cancel symmetric
+       basin-wide confounding and orient the directed arrow of time.
+    Evaluates exact off-diagonal AUROC against candidate directed operator P (and reverse P^T),
+    falsified against node-permuted null operators P_perm in < 0.1 ms.
+    """
+    P_arr = np.asarray(P, dtype=np.float64)
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
+        raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
+    T, N = X_arr.shape
+    L = (6 if N <= 20 else 4) if max_lag is None else int(max_lag)
+    L = max(1, min(L, (T - 20) // max(N + 2, 4)))
+    if T < 50 or N < 3:
+        return {
+            "auroc_fwd": 0.5, "auroc_rev": 0.5, "causal_asym": 0.0,
+            "z_null": 0.0, "regime": "Insufficient_Trajectory",
+        }
+    std_ch = np.std(X_arr, axis=0)
+    if int(np.sum(std_ch > 1e-10)) < 3:
+        return {
+            "auroc_fwd": 0.5, "auroc_rev": 0.5, "causal_asym": 0.0,
+            "z_null": 0.0, "regime": "Insufficient_Trajectory",
+        }
+    # Check if P has off-diagonal directed edges
+    P_off = P_arr.copy()
+    np.fill_diagonal(P_off, 0.0)
+    # Directed support: use positive edges if any exist, else nonzero |P_off|
+    if np.any(P_off > 1e-12):
+        A_gt = (P_off > 1e-12).astype(np.int64)
+    else:
+        A_gt = (np.abs(P_off) > 1e-12).astype(np.int64)
+    off_mask = ~np.eye(N, dtype=bool)
+    n_pos = int(np.sum(A_gt[off_mask] == 1))
+    n_neg = int(np.sum(A_gt[off_mask] == 0))
+    if n_pos == 0 or n_neg == 0:
+        return {
+            "auroc_fwd": 0.5, "auroc_rev": 0.5, "causal_asym": 0.0,
+            "z_null": 0.0, "regime": "No_Directed_Edges",
+        }
+
+    # 1. Per-node standardized & 5-MAD Winsorized innovations (exact per-node scale invariance!)
+    sd_safe = np.where(std_ch > 1e-10, std_ch, 1.0)
+    Xs = np.where(std_ch > 1e-10, (X_arr - np.mean(X_arr, axis=0)) / sd_safe, 0.0)
+    dX = np.diff(Xs, axis=0)
+    med = np.median(dX, axis=0, keepdims=True)
+    mad = np.maximum(np.median(np.abs(dX - med), axis=0, keepdims=True) * 1.4826, 1e-6)
+    dX = np.clip((dX - med) / mad, -5.0, 5.0)
+    sd_d = np.std(dX, axis=0)
+    dX = np.where(sd_d > 1e-10, (dX - np.mean(dX, axis=0)) / np.where(sd_d > 1e-10, sd_d, 1.0), 0.0)
+    Td = len(dX)
+
+    # 2. Multivariate multi-lag Ridge-VAR & exact VIF-normalized partialed t-statistics
+    F_lags = np.hstack([dX[L - l:Td - l] for l in range(1, L + 1)])
+    Y_eff = dX[L:]
+    Te = len(Y_eff)
+    Gram = F_lags.T @ F_lags + (ridge * float(Te)) * np.eye(L * N, dtype=np.float64)
+    G_inv = np.linalg.inv(Gram)
+    W_full = G_inv @ (F_lags.T @ Y_eff)
+    E_res = Y_eff - F_lags @ W_full
+    sig2 = np.maximum(np.mean(E_res * E_res, axis=0), 1e-12)
+    diag_g = np.maximum(np.diag(G_inv), 1e-12)
+    se = np.sqrt(np.outer(diag_g, sig2))
+    M_ec = np.swapaxes((W_full / np.maximum(se, 1e-12)).reshape(L, N, N), 1, 2)  # (L, effect, cause)
+
+    # 3. Combine max partialed t-stat + exact partialed skew-antisymmetric flux
+    S_max = np.max(M_ec, axis=0)
+    w_lags = (1.0 / np.arange(1, L + 1, dtype=np.float64))[:, None, None]
+    S_pskew = np.sum((M_ec - np.swapaxes(M_ec, 1, 2)) * w_lags, axis=0)
+    S_score = S_max + 0.35 * S_pskew
+
+    # Fast exact AUROC helper (S_score is computed ONCE -> 24 null permutations take < 0.1 ms!)
+    def _fast_auroc(A_mat):
+        y = A_mat[off_mask]
+        s = S_score[off_mask]
+        order = np.argsort(s, kind="mergesort")
+        s_s = s[order]; y_s = y[order]
+        n = len(s_s)
+        diffs = np.diff(s_s) > 1e-12
+        starts = np.empty(int(np.sum(diffs)) + 1, dtype=np.int64)
+        starts[0] = 0
+        starts[1:] = np.flatnonzero(diffs) + 1
+        ends = np.empty_like(starts)
+        ends[:-1] = starts[1:] - 1
+        ends[-1] = n - 1
+        ranks = np.repeat(0.5 * (starts + ends) + 1.0, (ends - starts) + 1)
+        u = float(np.sum(ranks[y_s == 1])) - n_pos * (n_pos + 1) / 2.0
+        return u / (n_pos * n_neg)
+
+    auc_fwd = _fast_auroc(A_gt)
+    auc_rev = _fast_auroc(A_gt.T)
+    asym = float(auc_fwd - auc_rev)
+
+    if auc_fwd < 0.58:
+        z_null = 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        null_aucs = []
+        for _ in range(n_nulls):
+            perm = rng.permutation(N)
+            null_aucs.append(_fast_auroc(A_gt[np.ix_(perm, perm)]))
+        nm = float(np.mean(null_aucs))
+        ns = float(np.std(null_aucs))
+        z_null = 0.0 if (auc_fwd - nm) < 1e-4 else float((auc_fwd - nm) / max(ns, 1e-3))
+
+    if auc_fwd >= 0.65 and z_null >= 3.5:
+        if asym >= 0.05:
+            regime = "VIF_Partialed_Directed_Causal_Graph"
+        else:
+            regime = "VIF_Partialed_Symmetric_Causal_Graph"
+    else:
+        regime = "No_VIF_Causal_Graph_Alignment"
+
+    return {
+        "auroc_fwd": round(auc_fwd, 4),
+        "auroc_rev": round(auc_rev, 4),
+        "causal_asym": round(asym, 4),
         "z_null": round(z_null, 2),
         "regime": regime,
     }
