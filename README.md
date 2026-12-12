@@ -119,6 +119,13 @@ angle$ peak at $t=1.50$).
   - **Pure Non-Normal Shear ($TT^\dagger$)** drives **both** directions: $1.59\times$ larger than $DD^\dagger$ in forward cascade (`+1.233` vs. `+0.776`) and **$2.38\times$ larger in backscatter (`-0.394` vs. `-0.166`, capturing `71.4%` of all backscatter signs)**.
 - **Unified Six-Domain Operator Atlas:** Placing all 6 domains on one calibrated 5-axis coordinate space (`[T²%, Cross/G, K_p90, A_max, N·IPR]`, Effective Dim = `2.68 / 5`) places **`3D NS Shear Halo` $\leftrightarrow$ `Dirichlet Weil / GUE`** as mutual #1 cross-domain nearest neighbors (`d = 0.82`).
 
+## Pass 108: Senses #10–#12 (`operator_senses_v2.py`) & Unified Seven-Domain Global Operator Atlas
+
+- **Upgraded 12-Sense Library (`audits/operator_senses_v2.py`, `audits/pass108_senses_v2_seven_domain_atlas.py`):** Added Scale-Flow RG-Derivative (Sense #10), Directional/Non-Reciprocal Asymmetry (Sense #11), and Live Cross-Domain Metric Atlas (Sense #12).
+- **Global `216×216` 3D NS Advection–Diffusion Operator (`L_adv = u·∇ - ν∇²`):** High-Re turbulent flow (`nu=0.08`) reaches `T² = 22.56%`, `Cross/G = 0.420`, `K_p90 = 1,127.3`, `A_max = 87.03`, with **`85.4%` non-reciprocal Petermann asymmetry** under velocity reversal (`+u` vs. `-u`), collapsing `12.6×` in `T²` (`1.79%`) in the viscous regime (`nu=0.60`).
+- **5-Character Dirichlet Scale-Flow (`chi_3, 4, 5, 7, 8`, $L = 3.0 \to 5.4$, up to `5,038` primes):** Against exact-prime sign-shuffled nulls (zero density confound), `mean z(dPhi)` grows strictly monotonically with slope `-0.536` (**$R^2 = 0.975$**), reaching combined Stouffer **`-5.57σ`** (`+5.43σ` on `T²%`) at $L = 5.4$.
+- **Complete Seven-Domain Global $N\times N$ Atlas:** Bringing Domain #7 (Sparse Random Graphs / SBM) onto the shared 5-axis global operator space captures **`97.6%` of all cross-domain variance in 3 axes** (`Effective Dim = 2.28 / 5`): `3D Anderson Metal <-> 3D Quantum Chaos` (`d=0.26`), `SBM <-> Deconfined 4D SU(3)` (`d=0.78`), and `Global 3D NS Turbulence <-> Weil/GUE` at the high-non-normality frontier.
+
 ## Companion Zero-HPC Labs
 
 - **[yang-mills-lattice-invariants](https://github.com/hugstr33s-art/yang-mills-lattice-invariants)** ([DOI: 10.5281/zenodo.25108949](https://doi.org/10.5281/zenodo.25108949)) — Pure-NumPy/SciPy 3D & 4D SU(N) lattice Yang–Mills laboratory (zero-gauge-fixing Casimir ratio $R_{\text{Cas}}$, Brown–Woch over-relaxation, finite-$T$ deconfinement split, center vortices, Dyson RMT, and topology).
