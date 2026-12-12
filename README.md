@@ -1,5 +1,7 @@
 # `turbulence-cascade-invariants`
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25108947.svg)](https://doi.org/10.5281/zenodo.25108947)
+
 Zero-parameter, zero-extra-FFT, scale-safe algebraic Subgrid-Scale (SGS) turbulence models in pure **NumPy / SciPy**, derived from the exact 3D Cayley–Hamilton decomposition of the velocity gradient tensor $A = \nabla \mathbf{u} = \mathbf{S} + \boldsymbol{\Omega}$.
 
 > **Scope & Honest Caveat:** Verified across 3D periodic turbulence (rotating, extreme `4:1:1` and `2:1:1` stretched grids, forced chiral, decaying isotropic, $Re = 1600$ Taylor–Green Vortex, inviscid $\nu = 0$, and 5 RNG-sampled blind out-of-distribution flows) plus an analytical 3D near-wall profile and transitional 3D channel flow. **Not yet validated on high-$Re_\tau$ fully developed wall-bounded turbulent channels or compressible/shocked flows.**

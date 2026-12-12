@@ -6,6 +6,7 @@ version: "0.1.0"
 date-released: "2026-12-11"
 repository-code: "https://github.com/hugstr33s-art/turbulence-cascade-invariants"
 license: MIT
+doi: "10.5281/zenodo.25108947"
 authors:
   - family-names: Kelley
     given-names: Christopher Daniel
