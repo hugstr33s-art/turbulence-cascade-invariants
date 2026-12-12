@@ -49,7 +49,7 @@ from operator_senses_v4 import (
 
 
 # --- Sense #19 (NEW, Pass 123: Multi-Step Transient Growth & Cascade Depth) ---
-def sense_transient_growth(M, k_max=30):
+def sense_transient_growth(M, k_max=30, exact=False):
     """
     Measures multi-step non-normal transient amplification & cascade chain length.
     Normalized envelope g_norm(k) = ||M^k||_2 / rho(M)^k is strictly scale-invariant
@@ -70,12 +70,39 @@ def sense_transient_growth(M, k_max=30):
     scale = rho if rho > 1e-10 else float(np.linalg.norm(M_arr, 2))
     Ms = M_arr / max(scale, 1e-12)
 
+    def fast_spec_norm(A, v_warm=None, rng_seed=19):
+        if exact or A.shape[0] <= 48:
+            return float(np.linalg.norm(A, 2)), None
+        # Deterministic 4-vector block power iteration on A^H A (immune to rank-1 orthogonal lock)
+        r = np.random.default_rng(rng_seed)
+        Q = r.normal(0.0, 1.0, (A.shape[1], 4)).astype(A.dtype)
+        if np.iscomplexobj(A):
+            Q = Q + 1j * r.normal(0.0, 1.0, (A.shape[1], 4))
+        if v_warm is not None:
+            Q[:, 0] = v_warm
+        Q, _ = np.linalg.qr(Q)
+        Ah = A.conj().T
+        for _ in range(8):
+            AQ = A @ Q
+            Z = Ah @ AQ
+            # Guard against exact zero matrix
+            if float(np.linalg.norm(Z, 'fro')) < 1e-30:
+                return 0.0, None
+            Q, _ = np.linalg.qr(Z)
+        AQ = A @ Q
+        # Rayleigh-Ritz exact top singular value in 4D subspace
+        sv = np.linalg.svd(AQ, compute_uv=False)
+        col_norms = np.linalg.norm(AQ, axis=0)
+        best_v = Q[:, int(np.argmax(col_norms))]
+        return float(sv[0]), best_v
+
     Mk = np.eye(N, dtype=Ms.dtype)
     raw_norms = []
     norm_env = []
+    v_warm = None
     for k in range(1, k_max + 1):
         Mk = Mk @ Ms
-        nk_s = float(np.linalg.norm(Mk, 2))
+        nk_s, v_warm = fast_spec_norm(Mk, v_warm=v_warm, rng_seed=19 + k)
         norm_env.append(nk_s)
         # Raw ||M^k||_2 capped gracefully to avoid float overflow
         log_raw = np.log10(max(nk_s, 1e-30)) + k * np.log10(max(scale, 1e-30))
@@ -187,7 +214,7 @@ def sense_nonlinear_manifold(H_A, H_B=None, k=8):
 
 
 # --- Sense #21 (NEW, Pass 123: Higher-Order Multi-Body Synergy — Beyond Pairwise) ---
-def sense_higher_order_synergy(X, Y, Z, ridge=1e-2, var_thresh=0.99, max_cap=12, seed=123):
+def sense_higher_order_synergy(X, Y, Z, ridge=1e-2, var_thresh=0.99, max_cap=12, check_cubic=False, seed=123):
     """
     Held-out cross-validated 3-way irreducible synergy S_3(X, Y; Z):
       S_3 = max(0, R^2_test(Z | X, Y, X x Y) - R^2_test(Z | X, Y))
@@ -255,14 +282,40 @@ def sense_higher_order_synergy(X, Y, Z, ridge=1e-2, var_thresh=0.99, max_cap=12,
     r2_syn = cv_r2(np.hstack([Xc_tr, Yc_tr, XY_tr]), np.hstack([Xc_te, Yc_te, XY_te]))
     s3 = max(0.0, r2_syn - r2_add)
 
+    s3_higher = 0.0
+    if check_cubic:
+        def sym2(A):
+            d = min(A.shape[1], 4)
+            Ad = A[:, :d]
+            return np.column_stack([Ad[:, i] * Ad[:, j] for i in range(d) for j in range(i, d)])
+
+        X2_tr, X2_te = sym2(Xc_tr), sym2(Xc_te)
+        Y2_tr, Y2_te = sym2(Yc_tr), sym2(Yc_te)
+        F_base_tr = np.hstack([Xc_tr, Yc_tr, X2_tr, Y2_tr, XY_tr])
+        F_base_te = np.hstack([Xc_te, Yc_te, X2_te, Y2_te, XY_te])
+        r2_base = cv_r2(F_base_tr, F_base_te)
+
+        dx, dy = min(Xc_tr.shape[1], 4), min(Yc_tr.shape[1], 4)
+        XY2_tr = np.einsum("ni,nj->nij", Xc_tr[:, :dx], Y2_tr).reshape(len(tr), -1)
+        XY2_te = np.einsum("ni,nj->nij", Xc_te[:, :dx], Y2_te).reshape(len(te), -1)
+        X2Y_tr = np.einsum("ni,nj->nij", X2_tr, Yc_tr[:, :dy]).reshape(len(tr), -1)
+        X2Y_te = np.einsum("ni,nj->nij", X2_te, Yc_te[:, :dy]).reshape(len(te), -1)
+        r2_cub = cv_r2(
+            np.hstack([F_base_tr, XY2_tr, X2Y_tr]),
+            np.hstack([F_base_te, XY2_te, X2Y_te]),
+        )
+        s3_higher = max(0.0, r2_cub - r2_base)
+
     if s3 >= 0.25:
         regime = "Strong_3Way_Synergy"
+    elif check_cubic and s3_higher >= 0.25:
+        regime = "Strong_Cubic_or_Higher_Synergy"
     elif r2_add >= 0.25:
         regime = "Additive_Pairwise_Dominated"
     else:
         regime = "Independent_or_Null"
 
-    return {
+    out = {
         "r2_X": round(r2_x, 4),
         "r2_Y": round(r2_y, 4),
         "r2_additive": round(r2_add, 4),
@@ -271,6 +324,9 @@ def sense_higher_order_synergy(X, Y, Z, ridge=1e-2, var_thresh=0.99, max_cap=12,
         "d_used": (Xc_tr.shape[1], Yc_tr.shape[1]),
         "regime": regime,
     }
+    if check_cubic:
+        out["synergy_S3_higher"] = round(s3_higher, 4)
+    return out
 
 
 # --- Sense #22 (NEW, Pass 123: Driving-vs-Dissipation Flux & Subspace Vitality Balance) ---
