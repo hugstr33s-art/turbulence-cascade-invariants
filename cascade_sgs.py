@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """
-turbulence-cascade-invariants (v0.1.0)
-Zero-parameter, zero-extra-FFT, scale-safe algebraic Subgrid-Scale (SGS) turbulence models
+turbulence-cascade-invariants (v0.1.1)
+Scale-safe, zero-extra-FFT algebraic Subgrid-Scale (SGS) turbulence models (zero additional
+free parameters beyond Vreman's fixed c_v = 2.5 * 0.17^2)
 derived from exact 3D Cayley-Hamilton vortex-stretching and Betchov strain invariants:
 
-  1. gi_vreman_svs_boost (Default All-Rounder — Eqs. 112 & 115):
+  1. gi_vreman_svs_boost (Default All-Rounder):
        A_n = A / max(||A||_F, 1e-300)
        Phi_VS   = (3/2) |S_n * omega_n|^2 / (||S_n||_F^2 |omega_n|^2 + eps) in [0, 1]
        sigma_VS = (omega_n^T S_n omega_n) / (|S_n omega_n| |omega_n| + eps) in [-1, 1]
        Phi_SSA+ = 3*sqrt(6) * max(0, -det S_n) / (||S_n||_F^3 + eps)        in [0, 1]
        nu_t     = Phi_VS * min(1, 0.5*(1 + sigma_VS) + 0.5*Phi_SSA+) * nu_t^(Vreman,aniso)
 
-  2. gi_vreman_svs (Rotating-Flow Specialist — Eqs. 109 & 115):
+  2. gi_vreman_svs (Rotating-Flow Specialist):
        nu_t     = Phi_VS * 0.5*(1 + sigma_VS) * nu_t^(Vreman,aniso)
 
 Properties:
@@ -32,7 +33,7 @@ import numpy as np
 
 
 # =============================================================================
-# CORE SCALE-SAFE INVARIANT SGS OPERATORS (EQS. 109, 112, 115)
+# CORE SCALE-SAFE INVARIANT SGS OPERATORS
 # =============================================================================
 
 def _vreman_aniso_and_norm_invariants(
@@ -54,7 +55,7 @@ def _vreman_aniso_and_norm_invariants(
     )
     nu_vr = c_v * np.sqrt(np.maximum(B_beta, 0.0) / np.maximum(a2, TINY))
 
-    # Eq. 115: Frobenius normalization guarantees exact scale homogeneity across 1e-10..1e+10
+    # Frobenius normalization guarantees exact scale homogeneity across 1e-10..1e+10
     An = A / np.sqrt(np.maximum(a2, TINY))[None, None, ...]
     Sn = 0.5 * (An + np.swapaxes(An, 0, 1))
     S2n = np.sum(Sn * Sn, axis=(0, 1))
@@ -87,14 +88,14 @@ def _vreman_aniso_and_norm_invariants(
 
 
 def gi_vreman_svs_boost(A: np.ndarray, dx: float, dy: float, dz: float) -> np.ndarray:
-    """Default all-rounder SGS eddy viscosity (Eqs. 112 & 115). Zero free parameters."""
+    """Default all-rounder SGS eddy viscosity. Zero additional free parameters beyond Vreman c_v."""
     nu_vr, Phi_VS, sigma_VS, Phi_SSA_pos = _vreman_aniso_and_norm_invariants(A, dx, dy, dz)
     gate = np.minimum(1.0, 0.5 * (1.0 + sigma_VS) + 0.5 * Phi_SSA_pos)
     return Phi_VS * gate * nu_vr
 
 
 def gi_vreman_svs(A: np.ndarray, dx: float, dy: float, dz: float) -> np.ndarray:
-    """Rotating-flow specialist SGS eddy viscosity (Eqs. 109 & 115). Zero free parameters."""
+    """Rotating-flow specialist SGS eddy viscosity. Zero additional free parameters beyond Vreman c_v."""
     nu_vr, Phi_VS, sigma_VS, _ = _vreman_aniso_and_norm_invariants(A, dx, dy, dz)
     return Phi_VS * (0.5 * (1.0 + sigma_VS)) * nu_vr
 
@@ -224,7 +225,7 @@ def sgs_force_hat(uh, model_name, KX, KY, KZ, K2, K2s, de, N, Ds):
 # =============================================================================
 
 def run_verify_invariants() -> None:
-    print("=== TURBULENCE-CASCADE-INVARIANTS v0.1.0 :: ANALYTICAL INVARIANT AUDIT ===")
+    print("=== TURBULENCE-CASCADE-INVARIANTS v0.1.1 :: ANALYTICAL INVARIANT AUDIT ===")
     rng = np.random.default_rng(115)
 
     # 1. Exact 20-decade scale invariance
@@ -296,7 +297,7 @@ def run_verify_invariants() -> None:
 
 
 def run_blind_audit(seed: int = 7600, n_cases: int = 5) -> None:
-    print(f"\n=== ZERO-HAND-PICKED BLIND OOD TURBULENCE AUDIT (SEED {seed}, {n_cases} RANDOM REGIMES) ===")
+    print(f"\n=== ZERO-HAND-PICKED BLIND OOD TURBULENCE AUDIT (SEED {seed}, {n_cases} RANDOM REGIMES) ===", flush=True)
     rng_cfg = np.random.default_rng(seed)
     models = ("Vreman", "WALE", "Sigma", "Dynamic-Smag", "GI-Vreman-SVS", "GI-Vreman-SVS-Boost")
     all_rms: Dict[str, list] = {m: [] for m in models}
@@ -377,7 +378,7 @@ def run_blind_audit(seed: int = 7600, n_cases: int = 5) -> None:
             rms = round(float(100.0 * np.sqrt(np.mean(((es - dns_e) / np.maximum(dns_e, 1e-12)) ** 2))), 2)
             all_rms[m].append(rms)
             row_s.append(f"{m.replace('GI-Vreman-','')}={rms:5.2f}%")
-        print(f"  [R{cid+1}: {ar_x}:{ar_y}:1 Om={Omega_z} nu={nu} kp={kp}] " + " | ".join(row_s))
+        print(f"  [R{cid+1}: {ar_x}:{ar_y}:1 Om={Omega_z} nu={nu} kp={kp}] " + " | ".join(row_s), flush=True)
     print("\n  --- BLIND OOD SUMMARY (Mean / Worst RMS %) ---")
     for m in models:
         print(f"  {m:20s}: Mean = {np.mean(all_rms[m]):5.2f}% | Worst = {np.max(all_rms[m]):5.2f}%")
@@ -385,9 +386,9 @@ def run_blind_audit(seed: int = 7600, n_cases: int = 5) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Zero-Parameter Scale-Safe 3D Cascade SGS Models (v0.1.0)")
+    parser = argparse.ArgumentParser(description="Scale-Safe 3D Cascade SGS Models (v0.1.1)")
     parser.add_argument("--verify-invariants", action="store_true", help="Run exact analytical, y^3 wall, scale, and speed checks (~2s)")
-    parser.add_argument("--blind-audit", action="store_true", help="Run frozen-seed zero-hand-picked 48^3->24^3 OOD turbulence benchmark")
+    parser.add_argument("--blind-audit", action="store_true", help="Run frozen-seed zero-hand-picked 48^3->24^3 OOD turbulence benchmark (~4-5 min on CPU)")
     parser.add_argument("--seed", type=int, default=7600, help="Random seed for --blind-audit")
     parser.add_argument("--cases", type=int, default=5, help="Number of random OOD regimes for --blind-audit")
     args = parser.parse_args()

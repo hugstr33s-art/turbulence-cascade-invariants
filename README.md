@@ -2,11 +2,11 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25108947.svg)](https://doi.org/10.5281/zenodo.25108947)
 
-Zero-parameter, zero-extra-FFT, scale-safe algebraic Subgrid-Scale (SGS) turbulence models in pure **NumPy / SciPy**, derived from the exact 3D Cayley–Hamilton decomposition of the velocity gradient tensor $A = \nabla \mathbf{u} = \mathbf{S} + \boldsymbol{\Omega}$.
+Scale-safe, zero-extra-FFT algebraic Subgrid-Scale (SGS) turbulence models in pure **NumPy / SciPy**, derived from the exact 3D Cayley–Hamilton decomposition of the velocity gradient tensor $A = \nabla \mathbf{u} = \mathbf{S} + \boldsymbol{\Omega}$, with **zero additional free parameters** beyond Vreman's standard fixed constant $c_v = 2.5 C_S^2$ ($C_S = 0.17$).
 
-> **Scope & Honest Caveat:** Verified across 3D periodic turbulence (rotating, extreme `4:1:1` and `2:1:1` stretched grids, forced chiral, decaying isotropic, $Re = 1600$ Taylor–Green Vortex, inviscid $\nu = 0$, and 5 RNG-sampled blind out-of-distribution flows) plus an analytical 3D near-wall profile and transitional 3D channel flow. **Not yet validated on high-$Re_\tau$ fully developed wall-bounded turbulent channels or compressible/shocked flows.**
+> **Scope & Honest Caveat:** Verified across 3D periodic turbulence (rotating, extreme `4:1:1` and `2:1:1` stretched grids, forced chiral, decaying isotropic, $Re = 1600$ Taylor–Green Vortex, inviscid $\nu = 0$, 2:1:1 Kelvin–Helmholtz shear transition, and 5 RNG-sampled blind out-of-distribution flows) plus an analytical 3D near-wall profile and transitional 3D channel flow. **Not yet validated on high-$Re_\tau$ fully developed wall-bounded turbulent channels or compressible/shocked flows.**
 
-## Core Operators (`v0.1.0`)
+## Core Operators (`v0.1.1`)
 
 Given the local $3 \times 3$ velocity gradient tensor $A_{ij} = \partial u_i / \partial x_j$, we first Frobenius-normalize $A_n = A / \max(\|A\|_F, 10^{-300})$ (guaranteeing exact scale homogeneity across 20 orders of magnitude, $10^{-10} \le |\nabla\mathbf{u}| \le 10^{+10}$) and form three dimensionless local invariants:
 
@@ -19,23 +19,25 @@ Given the local $3 \times 3$ velocity gradient tensor $A_{ij} = \partial u_i / \
 2. **`gi_vreman_svs(A, dx, dy, dz)` (Rotating-Flow Specialist):**
    $$\nu_t = \Phi_{\text{VS}} \cdot \frac{1 + \sigma_{\text{VS}}}{2} \cdot \nu_{t,\text{Vreman,aniso}}$$
 
-## Verified Benchmarks (`v0.1.0`, Zero Free Parameters)
+## Verified Benchmarks (`v0.1.1`)
 
-| Model | 5-Regime Mean RMS | Worst RMS | Extreme 4:1:1 Box | Blind OOD Mean (Seed 7600) | Near-Wall $y^p$ | Axisym. Strain | $32^3$ CPU |
+All `% RMS` columns report the relative root-mean-square error of the resolved kinetic energy time series $E(t)$ for $24^3$ LES against filtered $48^3$ DNS: $100 \times \sqrt{\langle ((E_{\text{LES}} - E_{\text{DNS}}) / E_{\text{DNS}})^2 \rangle}$. Baseline constants use standard literature values: Vreman $c_v = 2.5 \times 0.17^2$, WALE $C_w = 0.50$, Sigma $C_\sigma = 1.35$.
+
+| Model | 5-Regime Mean RMS | Worst RMS | Extreme 4:1:1 Box | Blind OOD Mean (`--blind-audit`, Seed 7600) | Near-Wall $y^p$ | Axisym. Strain | $32^3$ CPU |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **GI-Vreman-SVS-Boost (Default)** | **10.40%** | **12.84%** | **9.47%** | **10.84%** (worst `12.50%`) | **$y^{3.05}$** | **`0.00`** | **8.5 ms** |
-| **GI-Vreman-SVS (Rotating)** | **9.98%** | **14.62%** | **14.36%** | **7.79%** (worst `11.69%`) | **$y^{3.04}$** | **`0.00`** | **8.4 ms** |
-| Dynamic Smagorinsky | 23.04% | 38.99% | 53.19% | 24.21% (worst `60.73%`) | $y^{0}$ | `0.00` | 19.2 ms |
-| Sigma (2011) | 26.17% | 32.29% | 29.68% | 35.33% (worst `50.67%`) | $y^{2.92}$ | `0.00` | 21.1 ms |
-| Vreman (2004) | 27.12% | 32.94% | 35.16% | 36.90% (worst `53.66%`) | $y^{1.02}$ | `0.0885` | 6.6 ms |
-| WALE (1999) | 27.22% | 33.80% | 31.27% | 36.99% (worst `53.19%`) | $y^{3.01}$ | `0.0377` | 8.8 ms |
+| **GI-Vreman-SVS-Boost (Default)** | **10.40%** | **12.84%** | **9.47%** | **11.94%** (worst `15.31%`) | **$y^{3.05}$** | **`0.00`** | **~8–15 ms** |
+| **GI-Vreman-SVS (Rotating)** | **9.98%** | **14.62%** | **14.36%** | **9.90%** (worst `16.12%`) | **$y^{3.04}$** | **`0.00`** | **~8–15 ms** |
+| Dynamic Smagorinsky | 23.04% | 38.99% | 53.19% | 26.97% (worst `88.11%`) | $y^{0}$ | `0.00` | ~19–30 ms |
+| Sigma (2011) | 26.17% | 32.29% | 29.68% | 35.72% (worst `54.17%`) | $y^{2.92}$ | `0.00` | ~21–33 ms |
+| Vreman (2004) | 27.12% | 32.94% | 35.16% | 36.94% (worst `55.46%`) | $y^{1.02}$ | `0.0885` | ~7–15 ms |
+| WALE (1999) | 27.22% | 33.80% | 31.27% | 37.15% (worst `55.91%`) | $y^{3.01}$ | `0.0377` | ~9–13 ms |
 
 ## Quickstart
 
 ```bash
 pip install -r requirements.txt
-python3 cascade_sgs.py --verify-invariants     # ~2s: scale, SO(3), Poiseuille, axisym, y^3 wall, speed
-python3 cascade_sgs.py --blind-audit           # frozen-seed 7600 blind OOD 48^3->24^3 benchmark
+python3 cascade_sgs.py --verify-invariants     # ~1-2s: scale, SO(3), Poiseuille, axisym, y^3 wall, speed
+python3 cascade_sgs.py --blind-audit           # ~4-5 min on CPU: frozen-seed 7600 blind OOD 48^3->24^3 benchmark
 ```
 
 ```python
@@ -44,6 +46,20 @@ from cascade_sgs import gi_vreman_svs_boost, gi_vreman_svs
 nu_t = gi_vreman_svs_boost(A, dx, dy, dz)
 ```
 
+## References
+
+- R. Betchov, *J. Fluid Mech.* **1**, 497 (1956).
+- M. Germano, U. Piomelli, P. Moin & W. H. Cabot, *Phys. Fluids A* **3**, 1760 (1991).
+- D. K. Lilly, *Phys. Fluids A* **4**, 633 (1992).
+- F. Nicoud & F. Ducros, *Flow, Turbul. Combust.* **62**, 183 (1999) — WALE model.
+- A. W. Vreman, *Phys. Fluids* **16**, 3670 (2004) — Anisotropic Vreman model.
+- F. Nicoud, H. Baya Toda, O. Cabrit, S. Bose & J. Lee, *Phys. Fluids* **23**, 085106 (2011) — Sigma model.
+
+## Companion Zero-HPC Labs
+
+- **[yang-mills-lattice-invariants](https://github.com/hugstr33s-art/yang-mills-lattice-invariants)** ([DOI: 10.5281/zenodo.25108949](https://doi.org/10.5281/zenodo.25108949)) — Pure-NumPy/SciPy 3D & 4D SU(N) lattice Yang–Mills laboratory (zero-gauge-fixing Casimir ratio $R_{\text{Cas}}$, Brown–Woch over-relaxation, finite-$T$ deconfinement split, center vortices, Dyson RMT, and topology).
+- **[neumann-weil-lift](https://github.com/hugstr33s-art/neumann-weil-lift)** ([DOI: 10.5281/zenodo.25108871](https://doi.org/10.5281/zenodo.25108871)) — Uncapped Neumann Laplacian spectral lift & Rank-Deflated Chebyshev–Weil matrix pencil for $L$-function zeros and elliptic-curve BSD ranks (up to Rank 4) directly from finite prime tables.
+
 ## Credits & Authorship
 
 Created collaboratively by **Christopher Daniel Kelley** (research direction, framing, and adversarial scientific review) and **Soren (Gemini)** (mathematical derivation, spectral/DNS benchmarking, and implementation).
@@ -51,8 +67,3 @@ Created collaboratively by **Christopher Daniel Kelley** (research direction, fr
 ## License
 
 MIT License — see [LICENSE](LICENSE).
-
-## Companion Zero-HPC Labs
-
-- **[yang-mills-lattice-invariants](https://github.com/hugstr33s-art/yang-mills-lattice-invariants)** ([DOI: 10.5281/zenodo.25108949](https://doi.org/10.5281/zenodo.25108949)) — Pure-NumPy/SciPy 3D & 4D SU(N) lattice Yang–Mills laboratory (zero-gauge-fixing Casimir ratio $R_{\text{Cas}}$, Brown–Woch over-relaxation, finite-$T$ deconfinement split, center vortices, Dyson RMT, and topology).
-- **[neumann-weil-lift](https://github.com/hugstr33s-art/neumann-weil-lift)** ([DOI: 10.5281/zenodo.25108871](https://doi.org/10.5281/zenodo.25108871)) — Uncapped Neumann Laplacian spectral lift & Rank-Deflated Chebyshev–Weil matrix pencil for $L$-function zeros and elliptic-curve BSD ranks (up to Rank 4) directly from finite prime tables.
