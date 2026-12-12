@@ -32,6 +32,8 @@ All `% RMS` columns report the relative root-mean-square error of the resolved k
 | Vreman (2004) | 27.12% | 32.94% | 35.16% | 36.94% (worst `55.46%`) | $y^{1.02}$ | `0.0885` | ~7–15 ms |
 | WALE (1999) | 27.22% | 33.80% | 31.27% | 37.15% (worst `55.91%`) | $y^{3.01}$ | `0.0377` | ~9–13 ms |
 
+**A Priori Filtered-DNS & Honest Limitations ($48^3 \to 24^3$):** In developed isotropic decay (`43.5%` backscatter points) and transitional `2:1:1` shear (`48.5%` backscatter points), no positive-definite eddy-viscosity model ($\nu_t \ge 0$) can represent local backscatter ($\Pi^{\text{DNS}} < 0$), so all models sit in the standard pointwise correlation band ($r \approx 0.09\text{–}0.24$; `GI-Vreman-SVS-Boost` leads isotropic at $r = +0.202$). On isotropic decay, `GI-Vreman-SVS` (`2.81×`) and `GI-Vreman-SVS-Boost` (`3.49×`) cut `Vreman`/`WALE`/`Sigma`'s severe `10.4–10.7×` over-dissipation by 3–4×; on transitional `2:1:1` shear, `SVS` (`0.58×`) and `SVS-Boost` (`0.65×`) are mildly under-dissipative a priori compared to `Dynamic-Smag` (`1.27×`).
+
 ## Quickstart
 
 ```bash
