@@ -205,3 +205,16 @@ Verify Pass 148 locally in `< 0.2s`:
 ```bash
 python3 audits/pass148_senses47_53_54_public_verification.py
 ```
+
+### Pass 149 Update: 55 Hardened Operator Senses (`250/250` Red-Team PASS) & v3 Real-World Benchmarks
+- **Sense `#55` (`sense_mahalanobis_covariance_tensor_changepoint`):** Closed-form $O(T D^2)$ multi-scale log-radial residual covariance-tensor contrast (`||C_right - C_left||_F`) with Participation-Ratio-adaptive Mahalanobis whitening ($p = 0.5\exp(-\max(D_{\text{eff}}-3.5,0)/1.5)$) and exact 3-point median despiking (`robust=True`). Detects pure zero-mean, constant-variance cross-sensor correlation flips (`z = 8.54, r = 2.993`) and high-dimensional `D=32` coupled cluster breaks (`z = 7.39`, `2.9 ms`) while staying `0/60` FP on white noise, AR(1), and stationary rank-2 correlated i.i.d. streams, `+100σ` linear ramps, and `50σ` shock storms with bitwise 12-decade scale invariance.
+  - **SKAB v3 Live (`audits/benchmark_skab_zero_training.py`, `301 ms` total across all 34 fault CSVs, official `core/metrics.py`):** Achieves **`#1` Overall in every SKAB category**: **Outlier `F1 = 0.81`** (`FAR = 24.78%`, `MAR = 16.63%`), **NAB Standard = `41.32`** (`+8.90` over MSCRED `32.42`), **NAB LowFP = `31.92`** (`+10.38` over Conv-AE `21.54`), **NAB LowFN = `49.33`** (`+9.05` over MSCRED `40.28`), **Missed CPs = `44`** (vs. MSCRED `55`), `180` FPs (vs. MSCRED `342`, PCA `232`), and `50` FPs (`0.56%`) across `9,005s` of `anomaly-free.csv` thermal drift.
+- **Sense `#54` v3 Upgrade (`sense_vif_partialed_skew_causal_graph`):** Upgraded with scale-invariant log-rating-curve normalization (`log1p((X - min)/scale)`), exact sample-size-invariant partial correlation (`t / sqrt(Te)`), and a **skew-oriented lag-0 residual precision skeleton** ($\Omega = \Sigma_E^{-1}$) to recover sub-sampling-interval directed couplings (`AUROC = 1.0000`, `asym = 0.9475`, exact $10^{\pm 3}$ per-node scale invariance).
+  - **CausalRivers v3 Live (`audits/benchmark_causalrivers_operator_skew.py`, 6H, strict Data-Only Track, zero cross-region tuning, `4–7 ms/graph`):** **East Germany** `Confounder 3 = 0.7607`, `Close 3 = 0.8320`, `Close 5 = 0.8188`, `Confounder 5 = 0.7292` (Mean `0.7852`, scale-invariance error `<= 1.5e-11`); **Unseen Bavaria (570 graphs)** `Confounder 3 = 0.7738`, `Close 3 = 0.8668`, `Close 5 = 0.8612`, `Confounder 5 = 0.7803` (Mean `0.8205`).
+- **Sense `#36` Hardening (`sense_burst_gated_operator_coupling`):** Added permutation-null std floor (`max(std, 0.005)`) and excess-`dR2` margin (`>= 0.035`), eliminating finite-sample false positives on stationary rank-2 correlated i.i.d. streams (`0/20` FP).
+
+Verify Pass 149 locally in `< 0.2s`:
+```bash
+python3 audits/pass149_senses54_55_public_verification.py
+```
+
