@@ -106,6 +106,12 @@ angle$ peak at $t=1.50$).
   - **Pure Non-Normal Shear ($TT^\dagger$):** Captures **`r(tau) = +0.8137` ($k_c=6$) to `+0.8372` ($k_c=8$)** and `r(Pi) = +0.6413 / +0.6838`—nearly **$2\times$ the tensor accuracy** of the Normal eigenvalue block $DD^\dagger$ (`r(tau) = +0.4683 / +0.4806`, `r(Pi) = +0.6503 / +0.6742`).
   - **Normal–Shear Cross-Term ($DT^\dagger + TD^\dagger$):** Carries **`r(tau) = +0.6436 / +0.6515`** of the exact subgrid stress tensor geometry with **zero net energy dissipation (`r(Pi) = -0.0323 / -0.0570`)**—identifying the purely reactive momentum-redistribution / backscatter channel inside the Clark model.
 
+## Pass 104: Live A Posteriori `16³` LES Benchmark — Schur-Filtered Clark Wins Spectral Accuracy
+
+- **Live `16³` LES vs. Filtered `32³` DNS (`audits/pass104_cross_domain_operator_anatomy.py`, $t = 0 \to 2.00$, $\nu = 0.008$):**
+  - **Schur-Filtered Clark (`DD^H + TT^H`, dropping the energy-neutral `DT^H + TD^H` cross-term):** **Lowest spectral $L_2$ error (`10.61%`)** and tightest high-$k$ control (`1.280×`) of all 5 models (`KE_err = -1.46%`), outperforming Classic Clark (`11.13%`), No-Model ILES (`16.75%`), and Smagorinsky (`22.56%`, `-21.53%` over-damping).
+  - **Pure-Shear Clark (`TT^H` only):** Even throwing away both normal eigenvalues $D$ and the cross-term achieves `12.92%` spectral error (`KE_err = +1.77%`), beating both Smagorinsky and No-Model ILES.
+
 ## Companion Zero-HPC Labs
 
 - **[yang-mills-lattice-invariants](https://github.com/hugstr33s-art/yang-mills-lattice-invariants)** ([DOI: 10.5281/zenodo.25108949](https://doi.org/10.5281/zenodo.25108949)) — Pure-NumPy/SciPy 3D & 4D SU(N) lattice Yang–Mills laboratory (zero-gauge-fixing Casimir ratio $R_{\text{Cas}}$, Brown–Woch over-relaxation, finite-$T$ deconfinement split, center vortices, Dyson RMT, and topology).
