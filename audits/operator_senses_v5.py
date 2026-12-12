@@ -187,56 +187,72 @@ def sense_nonlinear_manifold(H_A, H_B=None, k=8):
 
 
 # --- Sense #21 (NEW, Pass 123: Higher-Order Multi-Body Synergy — Beyond Pairwise) ---
-def sense_higher_order_synergy(X, Y, Z, ridge=1e-3, seed=123):
+def sense_higher_order_synergy(X, Y, Z, ridge=1e-2, var_thresh=0.99, max_cap=12, seed=123):
     """
     Held-out cross-validated 3-way irreducible synergy S_3(X, Y; Z):
       S_3 = max(0, R^2_test(Z | X, Y, X x Y) - R^2_test(Z | X, Y))
-    Uses a strict 50/50 train/test split so high-dimensional bilinear terms X x Y cannot
-    overfit random noise. Detects XOR/triadic interactions invisible to all pairwise senses.
+    Uses a strict 50/50 train/test split with train-only adaptive SVD retaining var_thresh
+    variance up to sample-safe max_d (so 8D su(3) Lie algebras are never clipped at 6D,
+    while high-dimensional noise cannot overfit held-out cross-validation).
     """
     def prep(arr):
         a = np.asarray(arr, dtype=np.float64)
         if a.ndim == 1:
             a = a[:, None]
-        a = a - np.mean(a, axis=0, keepdims=True)
-        std = np.std(a, axis=0, keepdims=True)
-        return a / np.where(std > 1e-12, std, 1.0)
+        return a
 
-    Xp, Yp, Zp = prep(X), prep(Y), prep(Z)
-    N = len(Zp)
+    Xa, Ya, Za = prep(X), prep(Y), prep(Z)
+    N = len(Za)
     if N < 12:
-        return {"r2_X": 0.0, "r2_Y": 0.0, "r2_additive": 0.0, "r2_synergistic": 0.0, "synergy_S3": 0.0, "regime": "Insufficient_Samples"}
+        return {"r2_X": 0.0, "r2_Y": 0.0, "r2_additive": 0.0, "r2_synergistic": 0.0, "synergy_S3": 0.0, "d_used": (0, 0), "regime": "Insufficient_Samples"}
 
     rng = np.random.default_rng(seed)
     perm = rng.permutation(N)
     mid = N // 2
     tr, te = perm[:mid], perm[mid:]
 
-    # Build pairwise bilinear interaction features X_i * Y_j (cap dims via top-6 SVD if wide)
-    def cap_dim(M, max_d=6):
-        if M.shape[1] <= max_d:
-            return M
-        u, s, _ = np.linalg.svd(M, full_matrices=False)
-        return u[:, :max_d] * s[:max_d]
+    def std_split(A):
+        mu = np.mean(A[tr], axis=0, keepdims=True)
+        sd = np.std(A[tr], axis=0, keepdims=True)
+        sd = np.where(sd > 1e-12, sd, 1.0)
+        return (A[tr] - mu) / sd, (A[te] - mu) / sd
 
-    Xc, Yc = cap_dim(Xp, 6), cap_dim(Yp, 6)
-    XY_prod = np.einsum("ni,nj->nij", Xc, Yc).reshape(N, -1)
+    Xtr, Xte = std_split(Xa)
+    Ytr, Yte = std_split(Ya)
+    Ztr, Zte = std_split(Za)
 
-    def cv_r2(F):
-        F_tr = np.hstack([F[tr], np.ones((len(tr), 1))])
-        F_te = np.hstack([F[te], np.ones((len(te), 1))])
-        d = F_tr.shape[1]
-        reg = ridge * np.eye(d); reg[-1, -1] = 0.0
-        W = np.linalg.solve(F_tr.T @ F_tr + reg, F_tr.T @ Zp[tr])
-        pred = F_te @ W
-        ss_res = float(np.sum((Zp[te] - pred) ** 2))
-        ss_tot = float(np.sum((Zp[te] - np.mean(Zp[te], axis=0, keepdims=True)) ** 2))
+    safe_d = max(4, min(max_cap, int(np.sqrt(max(16, len(tr) / 3.0)))))
+
+    def adapt_proj(Atr, Ate):
+        _, s, vt = np.linalg.svd(Atr, full_matrices=False)
+        if len(s) == 0 or s[0] < 1e-12:
+            return Atr[:, :1], Ate[:, :1]
+        e = np.cumsum(s * s) / max(np.sum(s * s), 1e-12)
+        k = int(np.searchsorted(e, var_thresh) + 1)
+        k = max(1, min(k, Atr.shape[1], safe_d))
+        return Atr @ vt[:k].T, Ate @ vt[:k].T
+
+    Xc_tr, Xc_te = adapt_proj(Xtr, Xte)
+    Yc_tr, Yc_te = adapt_proj(Ytr, Yte)
+    XY_tr = np.einsum("ni,nj->nij", Xc_tr, Yc_tr).reshape(len(tr), -1)
+    XY_te = np.einsum("ni,nj->nij", Xc_te, Yc_te).reshape(len(te), -1)
+
+    def cv_r2(F_tr, F_te):
+        A_tr = np.hstack([F_tr, np.ones((len(tr), 1))])
+        A_te = np.hstack([F_te, np.ones((len(te), 1))])
+        d = A_tr.shape[1]
+        reg = (ridge * max(1.0, d / 10.0)) * np.eye(d)
+        reg[-1, -1] = 0.0
+        W = np.linalg.solve(A_tr.T @ A_tr + reg, A_tr.T @ Ztr)
+        pred = A_te @ W
+        ss_res = float(np.sum((Zte - pred) ** 2))
+        ss_tot = float(np.sum((Zte - np.mean(Zte, axis=0, keepdims=True)) ** 2))
         return max(0.0, 1.0 - ss_res / max(ss_tot, 1e-12))
 
-    r2_x = cv_r2(Xc)
-    r2_y = cv_r2(Yc)
-    r2_add = cv_r2(np.hstack([Xc, Yc]))
-    r2_syn = cv_r2(np.hstack([Xc, Yc, XY_prod]))
+    r2_x = cv_r2(Xc_tr, Xc_te)
+    r2_y = cv_r2(Yc_tr, Yc_te)
+    r2_add = cv_r2(np.hstack([Xc_tr, Yc_tr]), np.hstack([Xc_te, Yc_te]))
+    r2_syn = cv_r2(np.hstack([Xc_tr, Yc_tr, XY_tr]), np.hstack([Xc_te, Yc_te, XY_te]))
     s3 = max(0.0, r2_syn - r2_add)
 
     if s3 >= 0.25:
@@ -252,6 +268,7 @@ def sense_higher_order_synergy(X, Y, Z, ridge=1e-3, seed=123):
         "r2_additive": round(r2_add, 4),
         "r2_synergistic": round(r2_syn, 4),
         "synergy_S3": round(s3, 4),
+        "d_used": (Xc_tr.shape[1], Yc_tr.shape[1]),
         "regime": regime,
     }
 
