@@ -138,3 +138,8 @@ Created collaboratively by **Christopher Daniel Kelley** (research direction, fr
 ## License
 
 MIT License — see [LICENSE](LICENSE).
+
+### Passes 110–112: Adjoint Audit, Multi-Seed Causal Control & Beltrami/Schur Duality (`audits/pass110..112_*.py`)
+- **Falsification #9 (Pass 110.1C — Adjoint-Breaking Audit):** Replacing Pass 108.2's non-conservative finite difference (`asym_K = 1.0051`) with the exact skew-symmetric advection–diffusion operator $\frac{1}{2}(u\cdot\nabla + \nabla\cdot u) - \nu\nabla^2$ drives $+u$ vs. $-u$ asymmetry identically to `0.0000` (`asym_K = 0.0000`, `asym_T2 = 0.0000`), confirming Pass 108.2's `85.4%` asymmetry was a discrete-divergence artifact.
+- **Falsification #10 (Pass 111.1 — 4-Seed Global Causal Audit):** Single-seed global `6^3` (`216x216`) `A_max -> T^2% -> <Ens>` ordering failed 4-seed replication (4-seed ensemble `T^2%` and `A_med` peak at `t = 1.40`, lagging `<Ens>` at `t = 1.00`), re-confirming that **only** the localized 5% Non-Normal Shear Halo reliably leads peak enstrophy across seeds and dimensions.
+- **Pass 112.1A (Beltrami Self-Duality Transfer from $SU(3)$):** On `32^3` isotropic DNS (`t = 1.00`), normalized Beltrami self-duality $S_B = 2|u\cdot\omega|/(|u|^2+|\omega|^2)$ is `1.41x` **higher** in the Non-Normal Shear Halo (`0.4738`, `|cos(u,w)| = 0.5762`, `stretch = +0.8982`) than in Vortex Tube Cores (`0.3352`, `|cos(u,w)| = 0.5029`).
