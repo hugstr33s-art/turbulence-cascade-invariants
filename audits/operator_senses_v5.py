@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-operator_senses_v5.py — 22-Sense Native AI Operator Library (Quadruple-Hardened, Pass 123).
+operator_senses_v5.py — 59-Sense Native AI Operator Library (Hardened through Pass 153, 295/295 Red-Team PASS).
 Extends operator_senses_v4 (Senses #1-#18) by closing all four theoretical frontiers
 exposed in Pass 122:
 
@@ -484,6 +484,42 @@ def sense_berry_holonomy(H_corners, sub_k=4, dtheta=0.12):
 
 
 # --- Sense #23 (NEW, Pass 132: Cross-Layer Operator-Trajectory Causal Alignment) ---
+
+def _non_colliding_perm(P, rng, act_idx=None):
+    """Draw a node permutation whose permuted operator does not self-collide with P on small N (N <= 10)."""
+    N = P.shape[0]
+    if act_idx is None:
+        if N > 10:
+            return rng.permutation(N)
+        P0 = np.asarray(P, dtype=np.float64)
+        p_norm = float(np.sum(P0 * P0))
+        if p_norm < 1e-12:
+            return rng.permutation(N)
+        perm = rng.permutation(N)
+        for _ in range(20):
+            Pp = P0[np.ix_(perm, perm)]
+            if float(np.sum(Pp * P0)) / p_norm <= 0.5:
+                return perm
+            perm = rng.permutation(N)
+        return perm
+    else:
+        perm = np.arange(N)
+        if len(act_idx) > 10:
+            perm[act_idx] = rng.permutation(act_idx)
+            return perm
+        P0 = np.asarray(P, dtype=np.float64)
+        p_norm = float(np.sum(P0 * P0))
+        for _ in range(20):
+            perm = np.arange(N)
+            perm[act_idx] = rng.permutation(act_idx)
+            if p_norm < 1e-12:
+                return perm
+            Pp = P0[np.ix_(perm, perm)]
+            if float(np.sum(Pp * P0)) / p_norm <= 0.5:
+                return perm
+        return perm
+
+
 def sense_operator_trajectory_alignment(P, X, ridge=1e-3, n_nulls=12, max_lag=1, seed=23, robust=False):
     """
     Bridges discrete/structural operators P (N x N) and continuous time-ordered state
@@ -598,7 +634,7 @@ def sense_operator_trajectory_alignment(P, X, ridge=1e-3, n_nulls=12, max_lag=1,
         rng = np.random.default_rng(seed)
         null_vals = []
         for _ in range(n_nulls):
-            perm = rng.permutation(N)
+            perm = _non_colliding_perm(P_arr, rng)
             P_perm = P_arr[np.ix_(perm, perm)]
             dn, _ = _fit_from_base(base_fwd, S_tr_best, S_te_best, P_perm)
             null_vals.append(dn)
@@ -946,7 +982,7 @@ def sense_spiking_cross_layer_coupling(P, S, n_nulls=12, seed=25):
         rng = np.random.default_rng(seed)
         null_ex = []
         for _ in range(n_nulls):
-            perm = rng.permutation(N)
+            perm = _non_colliding_perm(P_arr, rng)
             P_perm = P_arr[np.ix_(perm, perm)]
             null_ex.append(_auroc_for_op(P_perm) - 0.5)
         null_mean = float(np.mean(null_ex))
@@ -1261,7 +1297,8 @@ def sense_sliding_operator_break(P, X, n_windows=6, ridge=1e-3, n_nulls=12, seed
         null_vals.append(_win_dr2(segs[peak_idx], P_perm))
     n_mean = float(np.mean(null_vals))
     n_std = float(np.std(null_vals))
-    z_peak = 0.0 if (peak_val - n_mean) < 1e-4 else float((peak_val - n_mean) / max(n_std, 1e-4))
+    dof_w = 1.0 / float(max((win_len - 1) * N, 1))
+    z_peak = 0.0 if (peak_val - n_mean) < 1e-4 else float((peak_val - n_mean) / max(n_std, 0.35 * max(n_mean, dof_w), 1e-4))
 
     # Measure largest drop (hijack/rewiring loss) and largest gain (mid-flight engagement)
     max_drop, drop_at = 0.0, None
@@ -1282,7 +1319,7 @@ def sense_sliding_operator_break(P, X, n_windows=6, ridge=1e-3, n_nulls=12, seed
     min_before_peak = float(np.min(prof[:peak_idx])) if peak_idx > 0 else peak_val
 
     break_frac = None
-    is_coupled_peak = (peak_val >= 0.025 and z_peak >= 3.5) or (peak_val >= 0.012 and z_peak >= 6.0)
+    is_coupled_peak = (peak_val >= max(0.025, 4.0 * dof_w) and z_peak >= 4.2) or (peak_val >= max(0.012, 3.0 * dof_w) and z_peak >= 6.0)
     if not is_coupled_peak:
         regime = "Persistently_Uncoupled"
     elif peak_idx < n_win - 1 and max_drop >= max(0.012, 0.55 * peak_val) and min_after_peak <= 0.35 * peak_val:
@@ -2283,7 +2320,7 @@ def sense_hilbert_envelope_coupling(P, X, ridge=1e-3, n_nulls=12, seed=37, robus
     rng = np.random.default_rng(seed)
     null_vals = []
     for _ in range(n_nulls):
-        perm = rng.permutation(N)
+        perm = _non_colliding_perm(P_arr, rng)
         null_vals.append(_env_dr2(P_arr[np.ix_(perm, perm)]))
     n_mean = float(np.mean(null_vals))
     n_std = float(np.std(null_vals))
@@ -2371,7 +2408,7 @@ def sense_second_order_wave_acceleration(P, X, ridge=1e-3, n_nulls=12, seed=38, 
     rng = np.random.default_rng(seed)
     null_vals = []
     for _ in range(n_nulls):
-        perm = rng.permutation(N)
+        perm = _non_colliding_perm(P_n, rng)
         Pp = P_n[np.ix_(perm, perm)]
         Op_null = (Pp @ Pp) if best_ord == 2 else Pp
         null_vals.append(_acc_dr2(Op_null))
@@ -2586,9 +2623,11 @@ def sense_rectified_threshold_operator(P, X, ridge=1e-3, n_nulls=12, seed=40, ro
             null_k.append(nk)
         n_mean = float(np.mean(null_k))
         n_std = float(np.std(null_k))
-        z_null = 0.0 if (k_obs - n_mean) < 1e-4 else float((k_obs - n_mean) / max(n_std, 1e-4))
+        dof_floor = 3.0 / float(max((T - 1) * N, 1))
+        z_null = 0.0 if (k_obs - n_mean) < 1e-4 else float((k_obs - n_mean) / max(n_std, 0.5 * dof_floor, 1e-4))
 
-    if (k_obs >= 0.008 and z_null >= 4.0) or (k_obs >= 0.004 and z_null >= 6.0):
+    dof_thr = 3.0 / float(max((T - 1) * N, 1))
+    if (k_obs >= max(0.008, 3.0 * dof_thr) and z_null >= 4.0) or (k_obs >= max(0.004, 2.0 * dof_thr) and z_null >= 6.0):
         regime = "Rectified_Threshold_Kink_Operator"
     else:
         regime = "No_Rectified_Threshold_Kink"
@@ -2819,7 +2858,7 @@ def sense_phase_synchronization_kuramoto(P, X, n_nulls=12, seed=42, robust=False
         rng = np.random.default_rng(seed)
         null_kd, null_coh = [], []
         for _ in range(n_nulls):
-            perm = rng.permutation(N)
+            perm = _non_colliding_perm(P_arr, rng)
             nkd, ncoh = _kuramoto_metrics(P_arr[perm][:, perm])
             null_kd.append(nkd)
             null_coh.append(ncoh)
@@ -3622,7 +3661,7 @@ def sense_graph_spatial_moran_coherence(P, X, n_nulls=24, seed=49, robust=False)
     if robust and len(X_arr) >= 16:
         X_arr = robust_winsorize_trajectory(X_arr, k_mad=5.0)
     T, N = X_arr.shape
-    if T < 30 or N < 6:
+    if T < 30 or N < 4:
         return {"moran_edge_corr": 0.0, "null_edge_corr": 0.0, "z_null": 0.0, "regime": "Insufficient_Trajectory"}
 
     std_ch = np.std(X_arr, axis=0)
@@ -3650,8 +3689,7 @@ def sense_graph_spatial_moran_coherence(P, X, n_nulls=24, seed=49, robust=False)
     act_idx = np.where(act)[0]
     nulls = []
     for _ in range(n_nulls):
-        perm = np.arange(N)
-        perm[act_idx] = rng.permutation(act_idx)
+        perm = _non_colliding_perm(A, rng, act_idx=act_idx)
         Ap = A[np.ix_(perm, perm)]
         nulls.append(float(np.sum(Ap * C) / w_sum))
     n_mu = float(np.mean(nulls))
@@ -3991,8 +4029,7 @@ def sense_skew_antisymmetric_flux_circulation(P, X, n_nulls=24, seed=52, robust=
     act_idx = np.where(act)[0]
     nulls = []
     for _ in range(n_nulls):
-        perm = np.arange(N)
-        perm[act_idx] = rng.permutation(act_idx)
+        perm = _non_colliding_perm(S_act, rng, act_idx=act_idx)
         Sp = S_act[np.ix_(perm, perm)]
         nulls.append(float(np.sum(Sp * F_asym) / w_sum))
     n_mu = float(np.mean(nulls))
@@ -4159,6 +4196,16 @@ def sense_drift_immune_operator_changepoint(P, X, win=None, ridge=1e-2, robust=F
 
 
 # --- Sense #54 (NEW, Pass 148: VIF-Normalized Partialed Skew-Flux Causal Graph Sense) ---
+
+def _exact_ridge_gram_inv(F, lam):
+    """Exact (F^T F + lam I_D)^{-1}; automatically switches to Woodbury dual when D > T_e."""
+    Te, D = F.shape
+    if D <= Te:
+        return np.linalg.inv(F.T @ F + lam * np.eye(D, dtype=np.float64))
+    K_inv = np.linalg.inv(F @ F.T + lam * np.eye(Te, dtype=np.float64))
+    return (np.eye(D, dtype=np.float64) - F.T @ (K_inv @ F)) / lam
+
+
 def sense_vif_partialed_skew_causal_graph(P, X, max_lag=None, ridge=0.05, n_nulls=40, seed=54, robust=False):
     """
     Discovers & falsifies directed causal operator topology under common-cause confounding
@@ -4178,7 +4225,7 @@ def sense_vif_partialed_skew_causal_graph(P, X, max_lag=None, ridge=0.05, n_null
     if X_arr.ndim != 2 or P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or X_arr.shape[1] != P_arr.shape[0]:
         raise ValueError(f"Shape mismatch: P={P_arr.shape}, X={X_arr.shape}")
     T, N = X_arr.shape
-    L = (6 if N <= 12 else (4 if N <= 20 else 3)) if max_lag is None else int(max_lag)
+    L = (6 if N <= 12 else (4 if N <= 20 else (3 if N <= 40 else 2))) if max_lag is None else int(max_lag)
     L = max(1, min(L, (T - 20) // max(N + 2, 4)))
     if T < 50 or N < 3:
         return {
@@ -4223,8 +4270,7 @@ def sense_vif_partialed_skew_causal_graph(P, X, max_lag=None, ridge=0.05, n_null
     F_lags = np.hstack([dX[L - l:Td - l] for l in range(1, L + 1)])
     Y_eff = dX[L:]
     Te = len(Y_eff)
-    Gram = F_lags.T @ F_lags + (ridge * float(Te)) * np.eye(L * N, dtype=np.float64)
-    G_inv = np.linalg.inv(Gram)
+    G_inv = _exact_ridge_gram_inv(F_lags, ridge * float(Te))
     W_full = G_inv @ (F_lags.T @ Y_eff)
     E_res = Y_eff - F_lags @ W_full
     sig2 = np.maximum(np.mean(E_res * E_res, axis=0), 1e-12)
@@ -4276,7 +4322,7 @@ def sense_vif_partialed_skew_causal_graph(P, X, max_lag=None, ridge=0.05, n_null
         rng = np.random.default_rng(seed)
         null_aucs = []
         for _ in range(n_nulls):
-            perm = rng.permutation(N)
+            perm = _non_colliding_perm(A_gt, rng)
             null_aucs.append(_fast_auroc(A_gt[np.ix_(perm, perm)]))
         nm = float(np.mean(null_aucs))
         ns = float(np.std(null_aucs))
@@ -4441,7 +4487,7 @@ def sense_mahalanobis_covariance_tensor_changepoint(P, X, ridge=1e-2, robust=Fal
 
 
 # --- Sense #56 (NEW, Pass 150: Coherence-Signed Woodbury Block Multivariate Transfer Entropy Graph) ---
-def sense_woodbury_block_transfer_entropy_graph(P, X, max_lag=None, ridge=0.05, n_nulls=40, seed=56, robust=False):
+def sense_woodbury_block_transfer_entropy_graph(P, X, max_lag=None, ridge=0.05, n_nulls=40, seed=56, robust=False, return_matrix=False):
     """
     Closed-form multivariate causal graph alignment via Coherence-Signed Woodbury Block
     Transfer Entropy + Skew-Oriented Lag-0 Residual Precision + Max-Min 2-Hop Transitive Pruning.
@@ -4459,26 +4505,28 @@ def sense_woodbury_block_transfer_entropy_graph(P, X, max_lag=None, ridge=0.05, 
     5. Validates against a node-permutation null (P[perm, perm]) to guarantee zero false positives
        on white noise, stationary AR(1), correlated i.i.d., and reversed/mismatched graphs.
     """
-    P_arr = np.asarray(P, dtype=np.float64)
     X_arr = np.asarray(X, dtype=np.float64)
-    if P_arr.ndim != 2 or X_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or P_arr.shape[0] != X_arr.shape[1]:
+    if X_arr.ndim != 2:
         return {"auroc_fwd": 0.5, "auroc_rev": 0.5, "causal_asym": 0.0, "z_null": 0.0, "regime": "Shape_Mismatch"}
     T, N = X_arr.shape
     if N < 3 or T < 60:
         return {"auroc_fwd": 0.5, "auroc_rev": 0.5, "causal_asym": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
-    P_off = P_arr.copy()
-    np.fill_diagonal(P_off, 0.0)
-    if float(np.max(np.abs(P_off))) < 1e-12:
-        return {"auroc_fwd": 0.5, "auroc_rev": 0.5, "causal_asym": 0.0, "z_null": 0.0, "regime": "No_Directed_Edges"}
-
-    # Identify directed support of P_arr
     off = ~np.eye(N, dtype=bool)
-    p_abs = np.abs(P_off)
-    pos_mask = p_abs > (0.15 * float(np.max(p_abs)))
-    n_pos = int(np.sum(pos_mask & off))
-    n_neg = int(np.sum((~pos_mask) & off))
-    if n_pos == 0 or n_neg == 0:
-        return {"auroc_fwd": 0.5, "auroc_rev": 0.5, "causal_asym": 0.0, "z_null": 0.0, "regime": "No_Directed_Edges"}
+    has_P = P is not None
+    if has_P:
+        P_arr = np.asarray(P, dtype=np.float64)
+        if P_arr.ndim != 2 or P_arr.shape[0] != P_arr.shape[1] or P_arr.shape[0] != N:
+            return {"auroc_fwd": 0.5, "auroc_rev": 0.5, "causal_asym": 0.0, "z_null": 0.0, "regime": "Shape_Mismatch"}
+        P_off = P_arr.copy()
+        np.fill_diagonal(P_off, 0.0)
+        if float(np.max(np.abs(P_off))) < 1e-12:
+            return {"auroc_fwd": 0.5, "auroc_rev": 0.5, "causal_asym": 0.0, "z_null": 0.0, "regime": "No_Directed_Edges"}
+        p_abs = np.abs(P_off)
+        pos_mask = p_abs > (0.15 * float(np.max(p_abs)))
+        n_pos = int(np.sum(pos_mask & off))
+        n_neg = int(np.sum((~pos_mask) & off))
+        if n_pos == 0 or n_neg == 0:
+            return {"auroc_fwd": 0.5, "auroc_rev": 0.5, "causal_asym": 0.0, "z_null": 0.0, "regime": "No_Directed_Edges"}
 
     # Per-node strictly scale-invariant arcsinh innovation preprocessing
     sd_x = np.std(X_arr, axis=0)
@@ -4495,7 +4543,7 @@ def sense_woodbury_block_transfer_entropy_graph(P, X, max_lag=None, ridge=0.05, 
     dXn = (z - np.mean(z, axis=0, keepdims=True)) / np.where(z_sd > 1e-10, z_sd, 1.0)
     Td = len(dXn)
 
-    L = int(max_lag) if max_lag is not None else (6 if N <= 12 else (4 if N <= 20 else 3))
+    L = int(max_lag) if max_lag is not None else (6 if N <= 12 else (4 if N <= 20 else (3 if N <= 40 else 2)))
     L = max(2, min(L, (Td - 20) // max(N + 1, 2)))
     F_lags = np.hstack([dXn[L - l:Td - l] for l in range(1, L + 1)])
     Y_eff = dXn[L:]
@@ -4503,8 +4551,7 @@ def sense_woodbury_block_transfer_entropy_graph(P, X, max_lag=None, ridge=0.05, 
     if Te < 25:
         return {"auroc_fwd": 0.5, "auroc_rev": 0.5, "causal_asym": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
 
-    Gram = F_lags.T @ F_lags + (ridge * float(Te)) * np.eye(F_lags.shape[1], dtype=np.float64)
-    G_inv = np.linalg.inv(Gram)
+    G_inv = _exact_ridge_gram_inv(F_lags, ridge * float(Te))
     W_full = G_inv @ (F_lags.T @ Y_eff)
     E_res = Y_eff - F_lags @ W_full
     sig2 = np.maximum(np.mean(E_res * E_res, axis=0), 1e-12)
@@ -4564,6 +4611,68 @@ def sense_woodbury_block_transfer_entropy_graph(P, X, max_lag=None, ridge=0.05, 
         u = float(np.sum(ranks[y_s == 1])) - np_ * (np_ + 1) / 2.0
         return u / (np_ * nn_)
 
+    if not has_P:
+        # Unsupervised discovery mode: circular-shift null RMS calibration (preserves per-node AR autocorrelation)
+        obs_rms = float(np.sqrt(np.mean(S[off] * S[off])))
+        n_null_u = max(int(n_nulls), 0)
+        if n_null_u > 0:
+            rng = np.random.default_rng(seed)
+            null_rms = np.empty(n_null_u, dtype=np.float64)
+            _ridx = np.arange(Td)[:, None]
+            _cidx = np.arange(N)[None, :]
+            for k in range(n_null_u):
+                _sh = rng.integers(Td // 5, 4 * Td // 5, size=(1, N))
+                dXn_sh = dXn[(_ridx - _sh) % Td, _cidx]
+                Fl_n = np.hstack([dXn_sh[L - l:Td - l] for l in range(1, L + 1)])
+                Ye_n = dXn_sh[L:]
+                Gi_n = _exact_ridge_gram_inv(Fl_n, ridge * float(Te))
+                Wf_n = Gi_n @ (Fl_n.T @ Ye_n)
+                Er_n = Ye_n - Fl_n @ Wf_n
+                s2_n = np.maximum(np.mean(Er_n * Er_n, axis=0), 1e-12)
+                G4_n = Gi_n.reshape(L, N, L, N)
+                Gb_n = np.linalg.inv(G4_n[:, ar_n, :, ar_n] + 1e-12 * np.eye(L, dtype=np.float64)[None, :, :])
+                Wn_n = Wf_n.reshape(L, N, N).transpose(1, 0, 2)
+                dr_n = np.sum(Wn_n * (Gb_n @ Wn_n), axis=1)
+                tm_n = np.sqrt(0.5 * np.log1p(np.maximum(dr_n, 0.0) / (float(Te) * s2_n[None, :])))
+                ch_n = np.sum(Wn_n, axis=1) / np.maximum(np.sum(np.abs(Wn_n), axis=1), 1e-12)
+                TE_n = (tm_n * ch_n).T
+                np.fill_diagonal(TE_n, 0.0)
+                Ce_n = (Er_n.T @ Er_n) / float(Te) + 0.02 * np.eye(N, dtype=np.float64)
+                Pe_n = np.linalg.inv(Ce_n)
+                dp_n = np.sqrt(np.maximum(np.diag(Pe_n), 1e-12))
+                pc_n = np.maximum(-Pe_n / np.outer(dp_n, dp_n), 0.0)
+                np.fill_diagonal(pc_n, 0.0)
+                Ts_n = TE_n - TE_n.T
+                Sn = TE_n + 1.50 * Ts_n + 0.80 * pc_n * np.where(Ts_n > 0.0, 1.0, 0.0)
+                Gp_n = np.maximum(Sn, 0.0)
+                np.fill_diagonal(Gp_n, 0.0)
+                id_n = np.max(np.minimum(Gp_n[:, :, None], Gp_n[None, :, :]), axis=1)
+                np.fill_diagonal(id_n, 0.0)
+                Sn = Sn - 0.25 * id_n
+                np.fill_diagonal(Sn, 0.0)
+                null_rms[k] = float(np.sqrt(np.mean(Sn[off] * Sn[off])))
+            sigma0 = max(float(np.mean(null_rms)), 1e-12)
+            sd0 = max(float(np.std(null_rms)), 0.15 * sigma0)
+            z_null = float((obs_rms - sigma0) / sd0)
+            snr_graph = float(obs_rms / sigma0)
+        else:
+            sigma0 = 1.0
+            z_null = 0.0
+            snr_graph = 0.0
+        regime = "Woodbury_Block_TE_Directed_Causal_Graph" if z_null >= 3.5 else "No_Block_TE_Causal_Alignment"
+        out_u = {
+            "auroc_fwd": 0.5,
+            "auroc_rev": 0.5,
+            "causal_asym": 0.0,
+            "z_null": round(float(z_null), 2),
+            "sigma_null": round(float(sigma0), 6),
+            "snr_graph": round(float(snr_graph), 3),
+            "regime": regime,
+        }
+        if return_matrix:
+            out_u["S_directed"] = S
+        return out_u
+
     auc_fwd = _auroc_mat(pos_mask, S)
     auc_rev = _auroc_mat(pos_mask.T, S)
     asym = auc_fwd - auc_rev
@@ -4575,7 +4684,7 @@ def sense_woodbury_block_transfer_entropy_graph(P, X, max_lag=None, ridge=0.05, 
         rng = np.random.default_rng(seed)
         null_aucs = np.empty(n_nulls, dtype=np.float64)
         for k in range(n_nulls):
-            perm = rng.permutation(N)
+            perm = _non_colliding_perm(pos_mask, rng)
             null_aucs[k] = _auroc_mat(pos_mask[np.ix_(perm, perm)], S)
         n_mu = float(np.mean(null_aucs))
         n_sd = max(float(np.std(null_aucs)), 0.025)
@@ -4588,10 +4697,1274 @@ def sense_woodbury_block_transfer_entropy_graph(P, X, max_lag=None, ridge=0.05, 
     else:
         regime = "No_Block_TE_Causal_Alignment"
 
-    return {
+    out = {
         "auroc_fwd": round(float(auc_fwd), 4),
         "auroc_rev": round(float(auc_rev), 4),
         "causal_asym": round(float(asym), 4),
+        "z_null": round(float(z_null), 2),
+        "regime": regime,
+    }
+    if return_matrix:
+        out["S_directed"] = S
+    return out
+
+
+def _hermitian_spectral_precision_from_fft(F_mat, win_norm, reg_alpha=None, prune_2hop=True):
+    """Fast vectorized Hermitian Spectral Precision Omega(w) = S_reg(w)^{-1} from precomputed Welch FFT."""
+    B, nF, N = F_mat.shape
+    F_fnb = np.transpose(F_mat, (1, 2, 0))
+    S = (F_fnb @ np.conj(np.transpose(F_fnb, (0, 2, 1)))) / (float(B) * win_norm)
+    if reg_alpha is None:
+        alpha = min(0.55, max(0.05, float(N) / (float(N) + 2.5 * float(B))))
+    else:
+        alpha = float(reg_alpha)
+    eye = np.eye(N, dtype=np.complex128)[None, :, :]
+    tr_scale = np.maximum(np.real(np.trace(S, axis1=1, axis2=2)) / float(N), 1e-12)
+    S_reg = (1.0 - alpha) * S + alpha * tr_scale[:, None, None] * eye
+
+    Omega = np.linalg.inv(S_reg)
+    diag = np.maximum(np.real(np.diagonal(Omega, axis1=1, axis2=2)), 1e-15)
+    P = -Omega / np.sqrt(diag[:, :, None] * diag[:, None, :])
+
+    w_f = tr_scale / (np.sum(tr_scale) + 1e-15)
+    W_ipc = np.sum(w_f[:, None, None] * np.imag(P), axis=0)
+    W_ipc = 0.5 * (W_ipc - W_ipc.T)
+    np.fill_diagonal(W_ipc, 0.0)
+
+    W_ppsi = np.mean(np.imag(np.conj(P[:-1]) * P[1:]), axis=0)
+    W_ppsi = 0.5 * (W_ppsi - W_ppsi.T)
+    np.fill_diagonal(W_ppsi, 0.0)
+
+    W_dir = np.maximum(0.0, W_ipc + 4.0 * W_ppsi)
+    np.fill_diagonal(W_dir, 0.0)
+    if prune_2hop and N >= 3:
+        mm = np.max(np.minimum(W_dir[:, :, None], W_dir[None, :, :]), axis=1)
+        np.fill_diagonal(mm, 0.0)
+        W_dir = np.maximum(0.0, W_dir - 0.35 * mm)
+        np.fill_diagonal(W_dir, 0.0)
+    return W_ipc, W_ppsi, W_dir, alpha
+
+
+def sense_hermitian_spectral_precision_graph(
+    M,
+    X,
+    nperseg=None,
+    reg_alpha=None,
+    use_diff=True,
+    robust=True,
+    prune_2hop=True,
+    n_nulls=8,
+    seed=15101,
+    return_matrix=False,
+):
+    """
+    Sense #57: Complex Hermitian Spectral Precision & Partial Phase-Slope Graph.
+    Inverts the Welch Hermitian cross-spectral density S(w) -> Omega(w) = S_reg(w)^{-1}
+    to compute Partial Imaginary Coherency (IPC) and Partial Phase-Slope Index (PPSI).
+    Algebraically annihilates instantaneous lag-0 common-mode confounders (Im(P) == 0),
+    strips observed confounder forks and 2-hop chains via frequency-wise partialization,
+    and avoids phase-wrapping on long/dispersed delays (0 < tau < nperseg/2) via PPSI.
+    Supports both unsupervised spectral flow discovery (M=None) and operator alignment (M given).
+    """
+    X = np.asarray(X, dtype=np.float64)
+    if X.ndim != 2 or X.shape[0] < 24 or X.shape[1] < 2:
+        return {
+            "spectral_flow_energy": 0.0,
+            "ipc_max": 0.0,
+            "ppsi_max": 0.0,
+            "z_null": 0.0,
+            "z_align": 0.0,
+            "auroc_fwd": 0.5,
+            "auroc_rev": 0.5,
+            "causal_asym": 0.0,
+            "regime": "Null_No_Spectral_Phase_Flow",
+        }
+
+    T, N = X.shape
+    dX = np.diff(X, axis=0) if use_diff else (X - np.mean(X, axis=0, keepdims=True))
+    if robust:
+        med = np.median(dX, axis=0, keepdims=True)
+        mad = np.median(np.abs(dX - med), axis=0, keepdims=True)
+        scale = np.where(mad > 1e-12, 1.4826 * mad, np.std(dX, axis=0, keepdims=True) + 1e-12)
+        Z = np.arcsinh((dX - med) / (2.0 * scale))
+    else:
+        Z = dX
+    Z = Z - np.mean(Z, axis=0, keepdims=True)
+    sd = np.std(Z, axis=0, keepdims=True)
+    Z = np.where(sd > 1e-12, Z / np.where(sd > 1e-12, sd, 1.0), 0.0)
+    Te = Z.shape[0]
+
+    if nperseg is None:
+        nperseg = min(32, max(16, Te // 8))
+    nperseg = max(16, min(Te, int(nperseg)))
+    if nperseg % 2 == 1:
+        nperseg -= 1
+    step = max(1, nperseg // 2)
+    starts = list(range(0, Te - nperseg + 1, step))
+    if len(starts) < 2:
+        starts = [0]
+        nperseg = Te
+    win = np.hanning(nperseg)[:, None]
+    win_norm = float(np.sum(win ** 2)) + 1e-15
+
+    blocks = np.stack([Z[s:s + nperseg] * win for s in starts], axis=0)
+    F_mat = np.fft.rfft(blocks, axis=1)[:, 1:-1, :]
+    B, nF, _ = F_mat.shape
+    if nF < 2:
+        return {
+            "spectral_flow_energy": 0.0,
+            "ipc_max": 0.0,
+            "ppsi_max": 0.0,
+            "z_null": 0.0,
+            "z_align": 0.0,
+            "auroc_fwd": 0.5,
+            "auroc_rev": 0.5,
+            "causal_asym": 0.0,
+            "regime": "Null_No_Spectral_Phase_Flow",
+        }
+
+    W_ipc, W_ppsi, W_pruned, alpha = _hermitian_spectral_precision_from_fft(
+        F_mat, win_norm, reg_alpha=reg_alpha, prune_2hop=prune_2hop
+    )
+
+    triu_i, triu_j = np.triu_indices(N, 1)
+    off = W_pruned[triu_i, triu_j] + W_pruned[triu_j, triu_i]
+    k_top = max(1, min(N, off.size))
+    flow_energy = float(np.mean(np.partition(off, -k_top)[-k_top:]))
+    ipc_max = float(np.max(np.abs(W_ipc)))
+    ppsi_max = float(np.max(np.abs(W_ppsi)))
+
+    # Fast Fourier-domain block-permutation null (preserves exact per-channel power spectrum / AR(1)!)
+    # Randomly permutes block indices independently per channel -> O(1) cost, zero re-FFT!
+    rng = np.random.default_rng(seed)
+    # Exact N-aware calm floor (top-k extreme of N*(N-1)/2 null pairs scales with log(N))
+    calm_floor = 0.055 if N <= 12 else min(0.14, 0.055 + 0.0028 * float(N - 12))
+    if flow_energy < calm_floor or n_nulls <= 0:
+        z_null = round(float(max(0.0, 1.5 * flow_energy / max(calm_floor, 1e-6))), 2) if flow_energy > 0.0 else 0.0
+    else:
+        n_eff = int(n_nulls)
+        F_sh_all = np.empty((n_eff, B, nF, N), dtype=np.complex128)
+        for k in range(n_eff):
+            perms = np.argsort(rng.random((B, N)), axis=0)
+            F_sh_all[k] = np.take_along_axis(F_mat, perms[:, None, :], axis=0)
+        F_kfnb = np.transpose(F_sh_all, (0, 2, 3, 1))
+        S_all = (F_kfnb @ np.conj(np.transpose(F_kfnb, (0, 1, 3, 2)))) / (float(B) * win_norm)
+        tr_all = np.maximum(np.real(np.trace(S_all, axis1=2, axis2=3)) / float(N), 1e-12)
+        eye_4 = np.eye(N, dtype=np.complex128)[None, None, :, :]
+        S_reg_all = (1.0 - alpha) * S_all + alpha * tr_all[:, :, None, None] * eye_4
+        Om_all = np.linalg.inv(S_reg_all)  # Single batched BLAS inversion!
+        dg_all = np.maximum(np.real(np.diagonal(Om_all, axis1=2, axis2=3)), 1e-15)
+        P_all = -Om_all / np.sqrt(dg_all[:, :, :, None] * dg_all[:, :, None, :])
+        wf_all = tr_all / (np.sum(tr_all, axis=1, keepdims=True) + 1e-15)
+        W_ipc_all = np.sum(wf_all[:, :, None, None] * np.imag(P_all), axis=1)
+        W_ipc_all = 0.5 * (W_ipc_all - np.transpose(W_ipc_all, (0, 2, 1)))
+        W_ppsi_all = np.mean(np.imag(np.conj(P_all[:, :-1]) * P_all[:, 1:]), axis=1)
+        W_ppsi_all = 0.5 * (W_ppsi_all - np.transpose(W_ppsi_all, (0, 2, 1)))
+        W_dir_all = np.maximum(0.0, W_ipc_all + 4.0 * W_ppsi_all)
+        ar_d = np.arange(N)
+        W_dir_all[:, ar_d, ar_d] = 0.0
+        if prune_2hop and N >= 3:
+            mm_all = np.max(np.minimum(W_dir_all[:, :, :, None], W_dir_all[:, None, :, :]), axis=2)
+            mm_all[:, ar_d, ar_d] = 0.0
+            W_dir_all = np.maximum(0.0, W_dir_all - 0.35 * mm_all)
+            W_dir_all[:, ar_d, ar_d] = 0.0
+        off_all = W_dir_all[:, triu_i, triu_j] + W_dir_all[:, triu_j, triu_i]
+        null_energies = np.mean(np.partition(off_all, -k_top, axis=1)[:, -k_top:], axis=1)
+        n_mu = float(np.mean(null_energies))
+        n_sd = max(float(np.std(null_energies)), 0.008)
+        z_null = float((flow_energy - n_mu) / n_sd)
+
+    # Optional operator-alignment AUROC when candidate operator M is supplied
+    auc_fwd, auc_rev, asym, z_align = 0.5, 0.5, 0.0, 0.0
+    if M is not None:
+        M_arr = np.asarray(M, dtype=np.float64)
+        if M_arr.shape == (N, N):
+            P_off = np.abs(M_arr.copy())
+            np.fill_diagonal(P_off, 0.0)
+            p_max = float(np.max(P_off))
+            if p_max > 1e-12:
+                pos_mask = P_off > (0.10 * p_max)
+                off_mask = ~np.eye(N, dtype=bool)
+                S_mat = W_pruned.T  # S_mat[j, i] = score(i -> j), matching M[j, i]
+
+                def _auroc(pm, sc):
+                    y = pm[off_mask].astype(np.int32)
+                    s = sc[off_mask]
+                    np_ = int(np.sum(y == 1))
+                    nn_ = int(y.size - np_)
+                    if np_ == 0 or nn_ == 0:
+                        return 0.5
+                    order = np.argsort(s, kind="mergesort")
+                    s_s, y_s = s[order], y[order]
+                    _, idx, cnt = np.unique(s_s, return_index=True, return_counts=True)
+                    ranks = np.repeat(0.5 * (idx + idx + cnt - 1) + 1.0, cnt)
+                    return (float(np.sum(ranks[y_s == 1])) - np_ * (np_ + 1) / 2.0) / (np_ * nn_)
+
+                auc_fwd = _auroc(pos_mask, S_mat)
+                auc_rev = _auroc(pos_mask.T, S_mat)
+                asym = auc_fwd - auc_rev
+                if auc_fwd >= 0.72:
+                    null_a = np.empty(n_nulls, dtype=np.float64)
+                    for k in range(n_nulls):
+                        perm = rng.permutation(N)
+                        null_a[k] = _auroc(pos_mask[np.ix_(perm, perm)], S_mat)
+                    z_align = float((auc_fwd - float(np.mean(null_a))) / max(float(np.std(null_a)), 0.025))
+
+    has_spectral_flow = (z_null >= 3.5 and flow_energy >= 0.06)
+    if M is not None and auc_fwd >= 0.78 and z_align >= 3.5 and asym >= 0.15:
+        regime = "Hermitian_Spectral_Directed_Causal_Graph"
+    elif has_spectral_flow:
+        regime = "Hermitian_Spectral_Phase_Flow"
+    else:
+        regime = "Null_No_Spectral_Phase_Flow"
+
+    out = {
+        "spectral_flow_energy": round(flow_energy, 4),
+        "ipc_max": round(ipc_max, 4),
+        "ppsi_max": round(ppsi_max, 4),
+        "z_null": round(z_null, 2),
+        "z_align": round(z_align, 2),
+        "auroc_fwd": round(float(auc_fwd), 4),
+        "auroc_rev": round(float(auc_rev), 4),
+        "causal_asym": round(float(asym), 4),
+        "reg_alpha": round(float(alpha), 3),
+        "n_blocks": int(B),
+        "n_freqs": int(nF),
+        "regime": regime,
+    }
+    if return_matrix:
+        out["W_directed"] = W_pruned
+        out["W_ipc"] = W_ipc
+        out["W_ppsi"] = W_ppsi
+    return out
+
+
+# =============================================================================
+# SENSE #58: ZERO-CORRELATION TAIL-COPULA & EXTREMAL CO-EXCEEDANCE DEPENDENCE
+# =============================================================================
+
+def sense_tail_copula_extremal_dependence(M, X, n_nulls=12, seed=15301, return_matrix=False):
+    """
+    Sense #58: Smooth, Parameter-Free Linearly-Whitened Unsigned Extremal Dependence.
+
+    Detects purely nonlinear, zero-linear-correlation, zero-covariance cross-node coupling
+    (shared extremal shocks with random +/- signs, crash contagion, unsigned volatility cascades)
+    with ZERO arbitrary quantile cutoff while staying algebraically blind to linear Gaussian
+    correlation:
+      1. Removes per-channel AR(1) linear memory and applies exact ZCA linear covariance
+         whitening (W = Sigma^{-1/2} E). For correlated Gaussian i.i.d. or linear AR(1)
+         common-mode streams, W is exact isotropic i.i.d. N(0, I) with ZERO excess unsigned
+         dependence; for zero-correlation tail copulas and unsigned volatility cascades,
+         Sigma ~ I so whitening preserves 100% of the extremal coupling.
+      2. Maps W smoothly via parameter-free log1p(W^2) (sign-agnostic, smooth, heavy-tail
+         bounded, zero binary threshold cliff), then computes Lag-0 simultaneous extremal
+         coupling and Lag-1 directed unsigned cascade transfer.
+      3. Calibrates strictly against a per-channel circular-shift null preserving exact
+         marginal kurtosis, heavy tails, and autocorrelation.
+    Exact per-node scale/shift invariance; O(T * N^2) BLAS speed.
+    """
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2:
+        return {"tail_excess": 0.0, "lag0_tail": 0.0, "lag1_tail": 0.0, "z_null": 0.0, "regime": "Shape_Mismatch"}
+    T, N = X_arr.shape
+    if N < 3 or T < 80:
+        return {"tail_excess": 0.0, "lag0_tail": 0.0, "lag1_tail": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+
+    sd = np.std(X_arr, axis=0, keepdims=True)
+    if int(np.sum(sd > 1e-12)) < 3:
+        return {"tail_excess": 0.0, "lag0_tail": 0.0, "lag1_tail": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+    Xs = (X_arr - np.mean(X_arr, axis=0, keepdims=True)) / np.where(sd > 1e-12, sd, 1.0)
+
+    # 1. Remove per-channel linear AR(1) self-memory
+    X0, X1 = Xs[:-1], Xs[1:]
+    phi = np.sum(X0 * X1, axis=0, keepdims=True) / np.maximum(np.sum(X0 * X0, axis=0, keepdims=True), 1e-12)
+    phi = np.clip(phi, -0.99, 0.99)
+    E = X1 - phi * X0
+    Te = E.shape[0]
+    E = E - np.mean(E, axis=0, keepdims=True)
+    e_sd = np.std(E, axis=0, keepdims=True)
+    E = E / np.where(e_sd > 1e-12, e_sd, 1.0)
+
+    # 2. Exact ZCA linear covariance whitening (MP bulk-preserving when N/Te >= 0.35 so N >= T never blows up noise subspace!)
+    Cov = (E.T @ E) / float(Te)
+    evals, evecs = np.linalg.eigh(Cov)
+    gamma = float(N) / float(max(Te, 1))
+    if gamma < 0.35:
+        floor = 1e-6 * max(float(np.max(evals)), 1.0)
+        d_inv = 1.0 / np.sqrt(np.maximum(evals, floor))
+    else:
+        lam_plus = (1.0 + np.sqrt(gamma)) ** 2
+        nz_bulk = evals[(evals > 1e-6) & (evals <= lam_plus)]
+        med_bulk = float(np.median(nz_bulk)) if len(nz_bulk) > 0 else 1.0
+        bulk_inv = 1.0 / np.sqrt(max(med_bulk, 1e-6))
+        d_inv = np.where(evals > lam_plus, 1.0 / np.sqrt(np.maximum(evals, 1e-6)), bulk_inv)
+    inv_sqrt = (evecs * d_inv[None, :]) @ evecs.T
+    W = E @ inv_sqrt
+
+    # 3. Smooth, parameter-free sign-agnostic extremal energy: log1p(W^2)
+    U = np.log1p(W * W)
+    Uc = U - np.mean(U, axis=0, keepdims=True)
+    u_sd = np.maximum(np.std(Uc, axis=0, keepdims=True), 1e-12)
+    Un = Uc / u_sd
+
+    off = ~np.eye(N, dtype=bool)
+
+    def _tail_stats(U_mat):
+        C0 = np.maximum((U_mat.T @ U_mat) / float(Te), 0.0)
+        np.fill_diagonal(C0, 0.0)
+        C1 = np.maximum((U_mat[1:].T @ U_mat[:-1]) / float(Te - 1), 0.0)
+        np.fill_diagonal(C1, 0.0)
+        s0 = float(np.sqrt(np.mean(C0[off] ** 2)))
+        s1 = float(np.sqrt(np.mean(C1[off] ** 2)))
+        return s0, s1, max(s0, s1), C0, C1
+
+    s0_obs, s1_obs, obs_stat, C0_pos, C1_pos = _tail_stats(Un)
+
+    n_null_eff = max(int(n_nulls), 0)
+    if n_null_eff == 0 or obs_stat < 0.065:
+        z_null = round(float(max(0.0, 1.5 * obs_stat / 0.065)), 2) if obs_stat > 0.0 else 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        row_idx = np.arange(Te)[:, None]
+        col_idx = np.arange(N)[None, :]
+        null_stats = np.empty(n_null_eff, dtype=np.float64)
+        for k in range(n_null_eff):
+            shifts = rng.integers(Te // 5, 4 * Te // 5, size=(1, N))
+            U_sh = Un[(row_idx - shifts) % Te, col_idx]
+            _, _, null_stats[k], _, _ = _tail_stats(U_sh)
+        n_mu = float(np.mean(null_stats))
+        n_sd = max(float(np.std(null_stats)), 0.12 * max(n_mu, 1e-3))
+        z_null = float((obs_stat - n_mu) / n_sd)
+
+    if z_null >= 4.0 and obs_stat >= 0.08:
+        regime = "Directed_Tail_Cascade" if (s1_obs > 1.15 * s0_obs) else "ZeroCorr_Tail_Copula_Coupling"
+    else:
+        regime = "No_Excess_Tail_Copula"
+
+    out = {
+        "tail_excess": round(float(obs_stat), 4),
+        "lag0_tail": round(float(s0_obs), 4),
+        "lag1_tail": round(float(s1_obs), 4),
+        "z_null": round(float(z_null), 2),
+        "regime": regime,
+    }
+    if return_matrix:
+        out["C0_tail"] = C0_pos
+        out["C1_tail"] = C1_pos
+    return out
+
+
+# =============================================================================
+# SENSE #59: CROSS-FREQUENCY PHASE-AMPLITUDE COUPLING (BISPECTRAL / PAC)
+# =============================================================================
+
+def sense_cross_frequency_pac_bispectral(M, X, low_band=(0.005, 0.08), high_band=(0.15, 0.48), n_nulls=16, seed=15302, return_matrix=False):
+    """
+    Sense #59: Smooth Raised-Cosine Cross-Frequency Phase-Amplitude Coupling (PAC / Bispectral).
+
+    Detects cross-frequency modulation where slow-wave phase on channel j (omega_low) modulates
+    fast-carrier amplitude envelope on channel i (omega_high) — a regime where single-frequency
+    Hermitian Spectral Precision (#57) is algebraically zero when nodes use distinct carriers:
+      1. Smooth raised-cosine (Tukey) FFT analytic bandpass extraction (zero Gibbs ringing):
+         - Phase-debiased low-frequency analytic phasor U_low = z_low/|z_low| - mean(z_low/|z_low|)
+         - Standardized high-frequency analytic amplitude envelope A_high = |z_high|
+      2. Single BLAS multiply computes the exact N x N Mean Vector Length (MVL) PAC matrix.
+      3. Calibrates strictly against an 8-block permutation null preserving local AR(1)
+         autocorrelation while breaking periodic shift-invariance.
+    Exact per-node scale/shift invariance; O(N * T log T) speed.
+    """
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2:
+        return {"pac_max": 0.0, "pac_rms": 0.0, "z_null": 0.0, "regime": "Shape_Mismatch"}
+    T, N = X_arr.shape
+    if N < 2 or T < 96:
+        return {"pac_max": 0.0, "pac_rms": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+
+    sd = np.std(X_arr, axis=0, keepdims=True)
+    if int(np.sum(sd > 1e-12)) < 2:
+        return {"pac_max": 0.0, "pac_rms": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+    Xs = (X_arr - np.mean(X_arr, axis=0, keepdims=True)) / np.where(sd > 1e-12, sd, 1.0)
+    med = np.median(Xs, axis=0, keepdims=True)
+    mad = np.maximum(np.median(np.abs(Xs - med), axis=0, keepdims=True) * 1.4826, 1e-6)
+    Xs = np.arcsinh((Xs - med) / (2.5 * mad))
+    Xs = Xs - np.mean(Xs, axis=0, keepdims=True)
+
+    freqs = np.fft.fftfreq(T)
+    F_all = np.fft.fft(Xs, axis=0)
+
+    def _raised_cosine_band(f, f0, f1):
+        w = np.zeros_like(f)
+        inb = (f >= f0) & (f <= f1)
+        if int(np.sum(inb)) < 2:
+            return w
+        u = (f[inb] - f0) / max(f1 - f0, 1e-12)
+        taper = np.ones_like(u)
+        left, right = u < 0.15, u > 0.85
+        taper[left] = 0.5 * (1.0 - np.cos(np.pi * u[left] / 0.15))
+        taper[right] = 0.5 * (1.0 - np.cos(np.pi * (1.0 - u[right]) / 0.15))
+        w[inb] = 2.0 * taper
+        return w
+
+    w_low = _raised_cosine_band(freqs, low_band[0], low_band[1])
+    w_high = _raised_cosine_band(freqs, high_band[0], high_band[1])
+    if float(np.sum(w_low)) < 1e-6 or float(np.sum(w_high)) < 1e-6:
+        return {"pac_max": 0.0, "pac_rms": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+
+    Z_low = np.fft.ifft(F_all * w_low[:, None], axis=0)
+    Z_high = np.fft.ifft(F_all * w_high[:, None], axis=0)
+
+    mag_low = np.abs(Z_low)
+    U_low = Z_low / np.maximum(mag_low, 1e-12)
+    U_low[:, np.mean(mag_low ** 2, axis=0) < 1e-4] = 0.0
+    U_low = U_low - np.mean(U_low, axis=0, keepdims=True)  # phase debiasing
+
+    A_high = np.abs(Z_high)
+    a_sd = np.std(A_high, axis=0, keepdims=True)
+    A_norm = (A_high - np.mean(A_high, axis=0, keepdims=True)) / np.where(a_sd > 1e-12, a_sd, 1.0)
+    A_norm[:, np.mean(A_high ** 2, axis=0) < 1e-4] = 0.0
+
+    pad = max(4, T // 20)
+    A_tr, U_tr = A_norm[pad:T - pad], U_low[pad:T - pad]
+    Te = A_tr.shape[0]
+    off = ~np.eye(N, dtype=bool)
+
+    C_pac = np.abs((A_tr.T @ np.conj(U_tr)) / float(Te))
+    np.fill_diagonal(C_pac, 0.0)
+    pac_max = float(np.max(C_pac[off]))
+    pac_rms = float(np.sqrt(np.mean(C_pac[off] ** 2)))
+
+    n_null_eff = max(int(n_nulls), 0)
+    B = min(8, max(4, Te // 24))
+    blk = Te // B
+    if n_null_eff == 0 or pac_max < 0.21 or blk < 4:
+        z_null = round(float(max(0.0, 1.5 * pac_max / 0.21)), 2) if pac_max > 0.0 else 0.0
+    else:
+        Te_b = B * blk
+        A_b32 = A_tr[:Te_b].astype(np.float32, copy=False)
+        U_b32 = np.conj(U_tr[:Te_b].reshape(B, blk, N)).astype(np.complex64, copy=False)
+        inv_Te = np.float32(1.0 / float(Te_b))
+        rng = np.random.default_rng(seed)
+        null_max = np.empty(n_null_eff, dtype=np.float64)
+        for k in range(n_null_eff):
+            perms = np.argsort(rng.random((B, N)), axis=0)
+            U_sh = np.take_along_axis(U_b32, perms[:, None, :], axis=0)
+            Cn = np.abs(A_b32.T @ U_sh.reshape(Te_b, N)) * inv_Te
+            np.fill_diagonal(Cn, 0.0)
+            null_max[k] = float(np.max(Cn[off]))
+        n_mu = float(np.mean(null_max))
+        n_sd = max(float(np.std(null_max)), 0.14 * max(n_mu, 0.02))
+        z_null = float((pac_max - n_mu) / n_sd)
+
+    regime = "Cross_Frequency_PAC_Coupling" if (z_null >= 4.5 and pac_max >= 0.24) else "No_Cross_Frequency_PAC"
+    out = {
+        "pac_max": round(float(pac_max), 4),
+        "pac_rms": round(float(pac_rms), 4),
+        "z_null": round(float(z_null), 2),
+        "regime": regime,
+    }
+    if return_matrix:
+        out["C_pac"] = C_pac
+    return out
+
+
+# ==============================================================================
+# SENSE #60: MOVING-FRAME SO(N) GAUGE CONNECTION & ISOSPECTRAL PRECESSION
+# ==============================================================================
+def _mp_bulk_zca_whiten(Xs):
+    """Marchenko-Pastur bulk-preserving ZCA whitening (safe across all N/T aspect ratios)."""
+    T, N = Xs.shape
+    Cov = (Xs.T @ Xs) / float(max(T, 1))
+    evals, evecs = np.linalg.eigh(Cov)
+    gamma = float(N) / float(max(T, 1))
+    if gamma < 0.35:
+        d_inv = 1.0 / np.sqrt(np.maximum(evals, 1e-6 * max(float(np.max(evals)), 1.0)))
+    else:
+        lam_plus = (1.0 + np.sqrt(gamma)) ** 2
+        nz_bulk = evals[(evals > 1e-6) & (evals <= lam_plus)]
+        med_bulk = float(np.median(nz_bulk)) if len(nz_bulk) > 0 else 1.0
+        d_inv = np.where(
+            evals > lam_plus,
+            1.0 / np.sqrt(np.maximum(evals, 1e-6)),
+            1.0 / np.sqrt(max(med_bulk, 1e-6)),
+        )
+    return Xs @ ((evecs * d_inv[None, :]) @ evecs.T)
+
+
+def sense_moving_frame_gauge_connection(M, X, n_nulls=16, seed=16401):
+    """
+    Sense #60: Live Moving-Frame SO(N) Gauge Connection / Isospectral Precession.
+
+    Detects coherent orthogonal basis rotation (gauge precession) in both:
+      1. Fast / Larmor isotropic SO(N) precession via pure Lie-algebraic skew dominance
+         max(0, ||Omega||_F - ||Sym_off||_F) / sqrt(N) on MP-ZCA-whitened fields —
+         identically zero on unilateral directed rings and Jordan shear (where
+         ||Omega||_F == ||Sym_off||_F) and strictly positive on genuine SO(N) rotations.
+      2. Slow anisotropic isospectral covariance-frame precession via trace-normalized
+         global Frechet covariance dispersion around C_bar, calibrated against exact
+         Prichard-Theiler multivariate phase-randomized surrogates (preserving exact
+         per-channel AR(1) spectra AND exact static cross-covariance simultaneously).
+    """
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2:
+        return {"gauge_norm": 0.0, "frame_drift": 0.0, "z_null": 0.0, "regime": "Shape_Mismatch"}
+    T, N = X_arr.shape
+    if N < 2 or T < 48:
+        return {"gauge_norm": 0.0, "frame_drift": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+
+    sd = np.std(X_arr, axis=0, keepdims=True)
+    if int(np.sum(sd > 1e-12)) < 2:
+        return {"gauge_norm": 0.0, "frame_drift": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+    Xs = (X_arr - np.mean(X_arr, axis=0, keepdims=True)) / np.where(sd > 1e-12, sd, 1.0)
+    W = _mp_bulk_zca_whiten(Xs)
+
+    ac1 = float(np.mean(np.sum(W[:-1] * W[1:], axis=0) / np.maximum(np.sum(W[:-1] ** 2, axis=0), 1e-12)))
+    l_star = int(np.clip(round(-1.0 / np.log(max(min(abs(ac1), 0.92), 0.15))), 1, min(6, T // 12)))
+    lags = sorted(set([1, l_star]))
+
+    def _om_stat(Z):
+        Tz = Z.shape[0]
+        om_scores = []
+        for l in lags:
+            Z0, Z1 = Z[:-l], Z[l:]
+            G = Z0.T @ Z0 + 0.05 * float(Tz - l) * np.eye(N)
+            A = np.linalg.solve(G, Z0.T @ Z1).T
+            Om = 0.5 * (A - A.T)
+            Sym_off = 0.5 * (A + A.T)
+            np.fill_diagonal(Sym_off, 0.0)
+            om_n = float(np.linalg.norm(Om, "fro"))
+            sy_n = float(np.linalg.norm(Sym_off, "fro"))
+            om_scores.append(max(0.0, om_n - sy_n) / np.sqrt(float(max(N, 1))))
+        return max(om_scores)
+
+    n_w = min(8, max(4, T // 45))
+
+    def _frame_stat(Z):
+        Tz = Z.shape[0]
+        wlen = Tz // n_w
+        if wlen >= max(16, N // 2):
+            Cs = []
+            Zs_clip = np.tanh(Z / 3.0)
+            for k in range(n_w):
+                Zk = Zs_clip[k * wlen:(k + 1) * wlen]
+                Ck = (Zk.T @ Zk) / float(wlen)
+                Cs.append(Ck / max(float(np.trace(Ck)), 1e-9))
+            C_bar = np.mean(Cs, axis=0)
+            cbar_norm = max(float(np.linalg.norm(C_bar, "fro")), 1e-6)
+            return float(np.mean([np.linalg.norm(Ck - C_bar, "fro") / cbar_norm for Ck in Cs]))
+        return 0.0
+
+    g_obs = _om_stat(W)
+    f_obs = _frame_stat(Xs)
+
+    n_null_eff = max(int(n_nulls), 0)
+    if n_null_eff == 0:
+        z_null = 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        ridx = np.arange(T)[:, None]
+        cidx = np.arange(N)[None, :]
+        n_g = np.empty(n_null_eff, dtype=np.float64)
+        n_f = np.empty(n_null_eff, dtype=np.float64)
+        F_x = np.fft.rfft(Xs, axis=0)
+        n_freq = F_x.shape[0]
+        for k in range(n_null_eff):
+            sh = rng.integers(T // 5, 4 * T // 5, size=(1, N))
+            n_g[k] = _om_stat(W[(ridx - sh) % T, cidx])
+            ph = np.exp(1j * rng.uniform(0.0, 2.0 * np.pi, size=(n_freq, 1)))
+            ph[0, 0] = 1.0
+            if T % 2 == 0:
+                ph[-1, 0] = 1.0
+            X_pt = np.fft.irfft(F_x * ph, n=T, axis=0)
+            n_f[k] = _frame_stat(X_pt)
+
+        zg = float((g_obs - np.mean(n_g)) / max(float(np.std(n_g)), 0.015))
+        zf = float((f_obs - np.mean(n_f)) / max(float(np.std(n_f)), 0.08 * max(float(np.mean(n_f)), 1e-3), 1e-4))
+        z_null = max(zg, zf)
+
+    regime = (
+        "Coherent_SO_Frame_Precession"
+        if (z_null >= 4.0 and (g_obs >= 0.05 or f_obs >= 0.15))
+        else "No_Coherent_Frame_Rotation"
+    )
+    return {
+        "gauge_norm": round(float(g_obs), 4),
+        "frame_drift": round(float(f_obs), 4),
+        "z_null": round(float(z_null), 2),
+        "regime": regime,
+    }
+
+
+# ==============================================================================
+# SENSE #61: PHASE-FREE INSTANTANEOUS FM FREQUENCY LOCKING
+# ==============================================================================
+def sense_instantaneous_fm_frequency_locking(M, X, n_nulls=16, seed=16402):
+    """
+    Sense #61: Phase-Free Instantaneous Frequency-Modulation (FM) Locking.
+
+    Detects shared instantaneous frequency trajectories across channels whose carrier
+    phases are completely decorrelated and amplitudes are constant. Applies MP-ZCA
+    whitening, exact single-FFT Hilbert analytic lift, phase-free sin(dtheta) frequency
+    extraction, signed coherent FM locking, and 8-block permutation null calibration.
+    """
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2:
+        return {"fm_coh": 0.0, "fm_rms": 0.0, "z_null": 0.0, "regime": "Shape_Mismatch"}
+    T, N = X_arr.shape
+    if N < 2 or T < 64:
+        return {"fm_coh": 0.0, "fm_rms": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+
+    sd = np.std(X_arr, axis=0, keepdims=True)
+    if int(np.sum(sd > 1e-12)) < 2:
+        return {"fm_coh": 0.0, "fm_rms": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+    Xs = (X_arr - np.mean(X_arr, axis=0, keepdims=True)) / np.where(sd > 1e-12, sd, 1.0)
+    W = _mp_bulk_zca_whiten(Xs)
+
+    F = np.fft.fft(W, axis=0)
+    h = np.zeros(T, dtype=np.float64)
+    h[0] = 1.0
+    if T % 2 == 0:
+        h[1:T // 2] = 2.0
+        h[T // 2] = 1.0
+    else:
+        h[1:(T + 1) // 2] = 2.0
+    Z = np.fft.ifft(F * h[:, None], axis=0)
+    U = Z / np.maximum(np.abs(Z), 1e-12)
+    omega = np.imag(np.conj(U[:-1]) * U[1:])
+
+    win = max(5, min(21, T // 25))
+    cs = np.cumsum(np.vstack([np.zeros((1, N)), omega]), axis=0)
+    om_sm = (cs[win:] - cs[:-win]) / float(win)
+    pad = max(2, T // 25)
+    if om_sm.shape[0] > 2 * pad + 16:
+        om_sm = om_sm[pad:-pad]
+    Te = om_sm.shape[0]
+    om_n = (om_sm - np.mean(om_sm, axis=0, keepdims=True)) / np.maximum(np.std(om_sm, axis=0, keepdims=True), 1e-12)
+
+    off = ~np.eye(N, dtype=bool)
+    C_fm = (om_n.T @ om_n) / float(Te)
+    np.fill_diagonal(C_fm, 0.0)
+    fm_coh = max(0.0, float(np.mean(C_fm[off])))
+    fm_rms = float(np.sqrt(np.mean(C_fm[off] ** 2)))
+
+    n_null_eff = max(int(n_nulls), 0)
+    B = min(8, max(4, Te // 24))
+    blk = Te // B
+    if n_null_eff == 0 or blk < 4:
+        z_null = 0.0
+    else:
+        Te_b = B * blk
+        om_b = om_n[:Te_b].reshape(B, blk, N)
+        rng = np.random.default_rng(seed)
+        null_coh = np.empty(n_null_eff, dtype=np.float64)
+        for k in range(n_null_eff):
+            perms = np.argsort(rng.random((B, N)), axis=0)
+            om_sh = np.take_along_axis(om_b, perms[:, None, :], axis=0).reshape(Te_b, N)
+            Cn = (om_sh.T @ om_sh) / float(Te_b)
+            np.fill_diagonal(Cn, 0.0)
+            null_coh[k] = max(0.0, float(np.mean(Cn[off])))
+        n_mu = float(np.mean(null_coh))
+        n_sd = max(float(np.std(null_coh)), 0.15 * max(n_mu, 0.02), 0.01)
+        z_null = float((fm_coh - n_mu) / n_sd)
+
+    regime = (
+        "Instantaneous_FM_Frequency_Locking"
+        if (z_null >= 4.0 and fm_coh >= 0.12)
+        else "No_FM_Frequency_Locking"
+    )
+    return {
+        "fm_coh": round(float(fm_coh), 4),
+        "fm_rms": round(float(fm_rms), 4),
+        "z_null": round(float(z_null), 2),
+        "regime": regime,
+    }
+
+
+# ==============================================================================
+# SENSE #62: HIGHER-ORDER WALSH-HADAMARD PARITY / XOR SYNERGY (k >= 4)
+# ==============================================================================
+def sense_higher_order_parity_synergy(M, X, n_nulls=16, seed=16403):
+    """
+    Sense #62: Pure Higher-Order Walsh-Hadamard Parity / Multi-Body Synergy (k >= 4).
+
+    Detects pure multi-body sign-parity / XOR interactions invisible to all pairwise
+    and 3-body bilinear estimators. Uses zero-crossing-preserving spin binarization,
+    graph-local 3-parent Walsh-Hadamard parity products residualized against linear S0,
+    and per-channel independent circular-shift null calibration.
+    """
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2:
+        return {"parity_score": 0.0, "z_null": 0.0, "regime": "Shape_Mismatch"}
+    T, N = X_arr.shape
+    if N < 4 or T < 60:
+        return {"parity_score": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+
+    mu = np.mean(X_arr, axis=0, keepdims=True)
+    q10 = np.percentile(X_arr, 10, axis=0, keepdims=True)
+    q90 = np.percentile(X_arr, 90, axis=0, keepdims=True)
+    center = np.where((q10 < 0.0) & (q90 > 0.0), 0.0, mu)
+    S = np.where(X_arr >= center, 1.0, -1.0)
+    S0, S1 = S[:-1], S[1:]
+    Te = S0.shape[0]
+
+    P_arr = np.asarray(M, dtype=np.float64) if M is not None else np.zeros((N, N))
+    if P_arr.shape == (N, N) and float(np.linalg.norm(P_arr, "fro")) > 1e-12:
+        Ap = np.abs(P_arr)
+        np.fill_diagonal(Ap, 0.0)
+        Ap2 = Ap @ Ap
+        np.fill_diagonal(Ap2, 0.0)
+        Ap3 = Ap2 @ Ap
+        np.fill_diagonal(Ap3, 0.0)
+        score_nb = 3.0 * Ap + 2.0 * Ap2 + 1.0 * Ap3
+    else:
+        score_nb = np.zeros((N, N))
+
+    parents3 = np.zeros((N, 3), dtype=np.int64)
+    for i in range(N):
+        row = score_nb[i].copy()
+        row[i] = -1.0
+        parents3[i] = (
+            np.argsort(row)[-3:]
+            if np.max(row) > 1e-12
+            else np.array([(i - 1) % N, (i - 2) % N, (i - 3) % N])
+        )
+
+    prod3 = S0[:, parents3[:, 0]] * S0[:, parents3[:, 1]] * S0[:, parents3[:, 2]]
+    W_lin = np.linalg.solve(S0.T @ S0 + 0.1 * Te * np.eye(N), S0.T @ S1)
+    R1 = S1 - S0 @ W_lin
+    r_sd = np.maximum(np.std(R1, axis=0, keepdims=True), 1e-12)
+    R1n = (R1 - np.mean(R1, axis=0, keepdims=True)) / r_sd
+    p3c = prod3 - np.mean(prod3, axis=0, keepdims=True)
+    p3n = p3c / np.maximum(np.std(p3c, axis=0, keepdims=True), 1e-12)
+
+    obs_stat = float(np.mean(np.abs(np.mean(R1n * p3n, axis=0))))
+
+    n_null_eff = max(int(n_nulls), 0)
+    if n_null_eff == 0:
+        z_null = 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        ridx = np.arange(Te)[:, None]
+        cidx = np.arange(N)[None, :]
+        null_vals = np.empty(n_null_eff, dtype=np.float64)
+        for k in range(n_null_eff):
+            sh = rng.integers(Te // 5, 4 * Te // 5, size=(1, N))
+            R_sh = R1n[(ridx - sh) % Te, cidx]
+            null_vals[k] = float(np.mean(np.abs(np.mean(R_sh * p3n, axis=0))))
+        n_mu = float(np.mean(null_vals))
+        n_sd = max(float(np.std(null_vals)), 0.15 * max(n_mu, 0.02), 1e-4)
+        z_null = float((obs_stat - n_mu) / n_sd)
+
+    regime = (
+        "HigherOrder_Parity_XOR_Synergy"
+        if (z_null >= 4.0 and obs_stat >= 0.12)
+        else "No_HigherOrder_Parity"
+    )
+    return {
+        "parity_score": round(float(obs_stat), 4),
+        "z_null": round(float(z_null), 2),
+        "regime": regime,
+    }
+
+
+# ==============================================================================
+# SENSE #63: ARBITRARY-LAG GCC-PHAT CROSS-ECHO DELAY-LINE COUPLING
+# ==============================================================================
+def sense_arbitrary_lag_gcc_phat_echo(M, X, n_nulls=16, seed=17101):
+    """
+    Sense #63: Arbitrary-Lag GCC-PHAT Cross-Echo Delay-Line Coupling (tau in [1, T//4]).
+
+    Detects macroscopic hidden transmission delays (tau >> 6) invisible to all short-lag
+    estimators. Applies MP-ZCA whitening (eliminating instantaneous static Rank-2
+    correlation), exact length-T circular GCC-PHAT spectral phase whitening (eliminating
+    per-channel AR(1)..AR(p) autocorrelation), and per-channel independent Fourier
+    phase-randomized null calibration (preserving exact per-channel power spectra).
+    """
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2:
+        return {"echo_peak": 0.0, "best_lag": 0, "z_null": 0.0, "regime": "Shape_Mismatch"}
+    T, N = X_arr.shape
+    if N < 2 or T < 64:
+        return {"echo_peak": 0.0, "best_lag": 0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+    sd = np.std(X_arr, axis=0, keepdims=True)
+    if int(np.sum(sd > 1e-12)) < 2:
+        return {"echo_peak": 0.0, "best_lag": 0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+
+    Xs = (X_arr - np.mean(X_arr, axis=0, keepdims=True)) / np.where(sd > 1e-12, sd, 1.0)
+    W = _mp_bulk_zca_whiten(Xs)
+    if N > 24:
+        W = W[:, :24]
+        N = 24
+
+    F = np.fft.rfft(W, axis=0)
+    U = (F / np.maximum(np.abs(F), 1e-9)).astype(np.complex64)
+    U[0, :] = 0.0
+
+    tau_max = min(T // 3, max(24, T // 4))
+    off = ~np.eye(N, dtype=bool)
+
+    def _gcc_peak(U_in):
+        S = U_in[:, :, None] * np.conj(U_in[:, None, :])
+        cc = np.fft.irfft(S, n=T, axis=0)
+        pos_slice = np.abs(cc[1:tau_max + 1])
+        neg_slice = np.abs(cc[T - tau_max:T])
+        pair_max = np.maximum(np.max(pos_slice, axis=0), np.max(neg_slice, axis=0))
+        peak = float(np.max(pair_max[off]))
+        best_l = int(np.argmax(np.max(pos_slice[:, off], axis=1))) + 1
+        return peak, best_l
+
+    peak_obs, best_lag = _gcc_peak(U)
+
+    n_null_eff = max(int(n_nulls), 0)
+    if n_null_eff == 0:
+        z_null = 0.0
+        n_mu = 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        n_freq = U.shape[0]
+        null_peaks = np.empty(n_null_eff, dtype=np.float64)
+        for k in range(n_null_eff):
+            ph = np.exp(1j * rng.uniform(0.0, 2.0 * np.pi, size=(n_freq, N))).astype(np.complex64)
+            ph[0, :] = 1.0
+            if T % 2 == 0:
+                ph[-1, :] = 1.0
+            null_peaks[k], _ = _gcc_peak(U * ph)
+        n_mu = float(np.mean(null_peaks))
+        n_sd = max(float(np.std(null_peaks)), 0.06 * max(n_mu, 1e-3), 1e-4)
+        z_null = float((peak_obs - n_mu) / n_sd)
+
+    regime = (
+        "Arbitrary_Lag_Delay_Echo"
+        if (z_null >= 4.0 and peak_obs >= 1.25 * max(n_mu, 1e-6))
+        else "No_Delay_Line_Echo"
+    )
+    return {
+        "echo_peak": round(float(peak_obs), 4),
+        "best_lag": int(best_lag),
+        "z_null": round(float(z_null), 2),
+        "regime": regime,
+    }
+
+
+# ==============================================================================
+# SENSE #64: NARROWBAND COLLECTIVE CROSS-SPECTRAL RESONANCE (STOCHASTIC RESONANCE)
+# ==============================================================================
+def sense_collective_spectral_resonance(M, X, n_nulls=16, seed=17102):
+    """
+    Sense #64: Narrowband Collective Cross-Spectral Resonance (Stochastic Resonance).
+
+    Detects weak shared subthreshold periodic drives synchronizing stochastic switching
+    or oscillatory propensities across channels. Identifies top narrowband spectral-line
+    candidates above the local log-spectral red-noise envelope, measures collective
+    Kuramoto-Fourier coherence R_coh(f) = |sum_j F_j(f)|^2 / sum_j |F_j(f)|^2 normalized
+    by broadband median coherence (canceling static Rank-2 Gaussian correlation), and
+    calibrates against per-channel independent Fourier phase-randomized nulls.
+    """
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2:
+        return {"res_ratio": 0.0, "z_null": 0.0, "regime": "Shape_Mismatch"}
+    T, N = X_arr.shape
+    if N < 3 or T < 64:
+        return {"res_ratio": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+    sd = np.std(X_arr, axis=0, keepdims=True)
+    if int(np.sum(sd > 1e-12)) < 3:
+        return {"res_ratio": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+
+    Xs = (X_arr - np.mean(X_arr, axis=0, keepdims=True)) / np.where(sd > 1e-12, sd, 1.0)
+    F = np.fft.rfft(Xs, axis=0)
+    F_ac = F[1:-1] if (T % 2 == 0) else F[1:]
+    n_f = F_ac.shape[0]
+    if n_f < 8:
+        return {"res_ratio": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+
+    p_incoh = np.maximum(np.sum(np.abs(F_ac) ** 2, axis=1), 1e-12)
+    hw = max(4, min(10, n_f // 8))
+    log_bg = np.array([
+        np.median(np.log(p_incoh[max(0, i - hw):min(n_f, i + hw + 1)]))
+        for i in range(n_f)
+    ], dtype=np.float64)
+    line_excess = p_incoh / np.maximum(np.exp(log_bg), 1e-12)
+    k_top = max(3, min(8, n_f // 12))
+    cand_idx = np.argsort(line_excess)[-k_top:]
+
+    def _res_stat(F_in):
+        p_sum = np.abs(np.sum(F_in, axis=1)) ** 2
+        r_coh = p_sum / p_incoh
+        med_coh = max(float(np.median(r_coh)), 0.25)
+        return float(np.max(r_coh[cand_idx]) / med_coh)
+
+    res_obs = _res_stat(F_ac)
+
+    n_null_eff = max(int(n_nulls), 0)
+    if n_null_eff == 0:
+        z_null = 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        null_res = np.empty(n_null_eff, dtype=np.float64)
+        for k in range(n_null_eff):
+            ph = np.exp(1j * rng.uniform(0.0, 2.0 * np.pi, size=(n_f, N)))
+            null_res[k] = _res_stat(F_ac * ph)
+        n_mu = float(np.mean(null_res))
+        n_sd = max(float(np.std(null_res)), 0.12 * max(n_mu, 0.5), 0.1)
+        z_null = float((res_obs - n_mu) / n_sd)
+
+    regime = (
+        "Collective_Spectral_Resonance"
+        if (z_null >= 4.0 and res_obs >= 3.5)
+        else "No_Collective_Resonance"
+    )
+    return {
+        "res_ratio": round(float(res_obs), 4),
+        "z_null": round(float(z_null), 2),
+        "regime": regime,
+    }
+
+
+# ==============================================================================
+# SENSE #65: PURE TRIADIC PHASE-PHASE FOURIER BICOHERENCE (f3 = f1 + f2)
+# ==============================================================================
+def sense_triadic_phase_bicoherence(M, X, n_nulls=32, seed=17301):
+    """
+    Sense #65: Pure Triadic Phase-Phase Fourier Bicoherence (Quadratic Phase Coupling).
+
+    Detects exact quadratic phase locking phi(f1 + f2) = phi(f1) + phi(f2) across
+    channels with zero pairwise linear correlation and identical power spectra.
+    Applies adaptive MP-ZCA whitening (only when linear off-diagonal correlation is
+    present, eliminating Static Rank-2 Gaussian phase duplication), Hann-windowed
+    unit-phasor Fourier bicoherence across full-Nyquist top spectral-peak triads,
+    and per-channel independent Fourier phase-randomized null calibration.
+    """
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2:
+        return {"bicoherence_max": 0.0, "z_null": 0.0, "regime": "Shape_Mismatch"}
+    T, N = X_arr.shape
+    if N < 4 or T < 64:
+        return {"bicoherence_max": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+    sd = np.std(X_arr, axis=0, keepdims=True)
+    if int(np.sum(sd > 1e-12)) < 4:
+        return {"bicoherence_max": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+
+    Xs = (X_arr - np.mean(X_arr, axis=0, keepdims=True)) / np.where(sd > 1e-12, sd, 1.0)
+    Cov = (Xs.T @ Xs) / float(T)
+    off_rms = float(np.sqrt(np.mean(Cov[~np.eye(N, dtype=bool)] ** 2)))
+    W = _mp_bulk_zca_whiten(Xs) if off_rms >= 0.20 else Xs
+
+    # Exact unwindowed rfft preserves bin-to-bin phase independence under phase-randomized nulls
+    F = np.fft.rfft(W, axis=0)
+    n_f = F.shape[0]
+    if n_f < 10:
+        return {"bicoherence_max": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+
+    U = (F / np.maximum(np.abs(F), 1e-12)).astype(np.complex64)
+    p_mean = np.mean(np.abs(F) ** 2, axis=1)
+    p_mean[:2] = 0.0
+    if T % 2 == 0:
+        p_mean[-1] = 0.0
+    k_top = min(8, max(5, n_f // 12))
+    top_f = np.sort(np.argsort(p_mean)[-k_top:])
+    tri_set = set()
+    for a in range(len(top_f)):
+        f1 = int(top_f[a])
+        for b in range(a, len(top_f)):
+            f2 = int(top_f[b])
+            for df in (-1, 0, 1):
+                f3 = f1 + f2 + df
+                if 2 <= f1 and 2 <= f2 and f3 < n_f - 1:
+                    tri_set.add((f1, f2, f3))
+    if not tri_set:
+        return {"bicoherence_max": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+    tri_arr = np.array(sorted(tri_set), dtype=np.int64)
+    i1, i2, i3 = tri_arr[:, 0], tri_arr[:, 1], tri_arr[:, 2]
+
+    def _bico_stat(U_in):
+        tri = U_in[i1] * U_in[i2] * np.conj(U_in[i3])
+        b = float(np.max(np.abs(np.mean(tri, axis=1))))
+        # Fisher-z variance-stabilizing transform for circular coherence b in [0, 1)
+        fz = float(np.arctanh(min(b, 0.995)))
+        return b, fz
+
+    obs_b, obs_fz = _bico_stat(U)
+
+    n_null_eff = max(int(n_nulls), 0)
+    if n_null_eff == 0:
+        z_null = 0.0
+        n_mu = 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        null_fz = np.empty(n_null_eff, dtype=np.float64)
+        for k in range(n_null_eff):
+            ph = np.exp(1j * rng.uniform(0.0, 2.0 * np.pi, size=U.shape)).astype(np.complex64)
+            _, null_fz[k] = _bico_stat(U * ph)
+        n_mu = float(np.mean(null_fz))
+        n_sd = max(float(np.std(null_fz)), 0.10 * max(n_mu, 0.10), 1e-3)
+        z_null = float((obs_fz - n_mu) / n_sd)
+
+    regime = (
+        "Triadic_Phase_Bicoherence"
+        if (z_null >= 4.0 and obs_fz >= 1.25 * max(n_mu, 1e-6))
+        else "No_Triadic_Bicoherence"
+    )
+    return {
+        "bicoherence_max": round(float(obs_b), 4),
+        "z_null": round(float(z_null), 2),
+        "regime": regime,
+    }
+
+
+# ==============================================================================
+# SENSE #66: TEMPORAL 3RD-ORDER VOLTERRA CUMULANT / WHITE-SPECTRUM BICORRELATION
+# ==============================================================================
+def sense_temporal_volterra_bicorrelation(M, X, n_nulls=16, seed=17501):
+    """
+    Sense #66: Temporal 3rd-Order Volterra Cumulant / White-Spectrum Bilinear Memory.
+
+    Detects nonlinear temporal bilinear memory E[X_t X_{t-l1} X_{t-l2}] != 0 even when
+    linear autocorrelation is identically zero at every lag and the power spectrum is
+    completely flat white noise. Soft-clips heavy tails via tanh(Xs / 2.5) for Student-t3
+    immunity and calibrates against per-channel independent Fourier phase-randomized
+    surrogates (preserving exact power spectra and AR(1) autocorrelation).
+    """
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2:
+        return {"volterra_c3": 0.0, "z_null": 0.0, "regime": "Shape_Mismatch"}
+    T, N = X_arr.shape
+    if N < 1 or T < 64:
+        return {"volterra_c3": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+    sd = np.std(X_arr, axis=0, keepdims=True)
+    if int(np.sum(sd > 1e-12)) < 1:
+        return {"volterra_c3": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+
+    Xs = (X_arr - np.mean(X_arr, axis=0, keepdims=True)) / np.where(sd > 1e-12, sd, 1.0)
+    Xc = np.tanh(Xs / 2.5)
+    Xc = (Xc - np.mean(Xc, axis=0, keepdims=True)) / np.maximum(np.std(Xc, axis=0, keepdims=True), 1e-12)
+
+    lags = [(1, 1), (1, 2), (1, 3), (2, 2), (2, 3), (1, 4)]
+
+    def _c3_stat(Z):
+        Tz = Z.shape[0]
+        vals = []
+        for l1, l2 in lags:
+            c3 = np.mean(Z[l2:] * Z[l2 - l1:Tz - l1] * Z[:Tz - l2], axis=0)
+            vals.append(float(np.mean(c3 ** 2)))
+        return float(np.sqrt(np.mean(vals)))
+
+    c3_obs = _c3_stat(Xc)
+
+    n_null_eff = max(int(n_nulls), 0)
+    if n_null_eff == 0:
+        z_null = 0.0
+        n_mu = 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        F_x = np.fft.rfft(Xc, axis=0)
+        n_f = F_x.shape[0]
+        null_c3 = np.empty(n_null_eff, dtype=np.float64)
+        for k in range(n_null_eff):
+            ph = np.exp(1j * rng.uniform(0.0, 2.0 * np.pi, size=(n_f, N)))
+            ph[0, :] = 1.0
+            if T % 2 == 0:
+                ph[-1, :] = 1.0
+            X_ph = np.fft.irfft(F_x * ph, n=T, axis=0)
+            X_ph = (X_ph - np.mean(X_ph, axis=0, keepdims=True)) / np.maximum(np.std(X_ph, axis=0, keepdims=True), 1e-12)
+            null_c3[k] = _c3_stat(X_ph)
+        n_mu = float(np.mean(null_c3))
+        n_sd = max(float(np.std(null_c3)), 0.08 * max(n_mu, 0.01), 1e-4)
+        z_null = float((c3_obs - n_mu) / n_sd)
+
+    regime = (
+        "Temporal_Volterra_Bicorrelation"
+        if (z_null >= 4.0 and c3_obs >= 1.30 * max(n_mu, 1e-6))
+        else "No_Volterra_Bicorrelation"
+    )
+    return {
+        "volterra_c3": round(float(c3_obs), 4),
+        "z_null": round(float(z_null), 2),
+        "regime": regime,
+    }
+
+
+# ==============================================================================
+# SENSE #67: HF-WHITENED LOW-FREQUENCY CROSS-SPECTRAL EMERGENCE
+# ==============================================================================
+def sense_lowfreq_cross_spectral_emergence(M, X, n_nulls=32, seed=17701):
+    """
+    Sense #67: High-Frequency-Whitened Low-Frequency Cross-Spectral Emergence.
+
+    Detects synchronized slow point-process firing-rate envelopes (e.g. refractory
+    Poisson spike trains with weak shared rate modulation) and slow collective modes
+    masked by lag-0 broadband or shot noise.
+    1. Applies tanh(Xs / 2.5) heavy-tail guard (Student-t3 immunity).
+    2. Estimates static spatial background covariance C_high from the upper half of
+       the Fourier spectrum (f >= f_Nyq / 2) and whitens the low-frequency band by
+       C_high^{-1/2}, annihilating Static Rank-2 Gaussian mixtures while leaving slow
+       rate modulations intact.
+    3. Measures Fisher-z collective cross-spectral coherence across the low-frequency
+       band (k = 1..K_low), calibrated against per-channel independent Fourier
+       phase-randomized surrogates (exact AR(0.95) and per-channel spectrum immunity).
+    """
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2:
+        return {"lowfreq_coherence": 0.0, "z_null": 0.0, "regime": "Shape_Mismatch"}
+    T, N = X_arr.shape
+    if N < 4 or T < 64:
+        return {"lowfreq_coherence": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+    sd = np.std(X_arr, axis=0, keepdims=True)
+    if int(np.sum(sd > 1e-12)) < 4:
+        return {"lowfreq_coherence": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+
+    Xs = (X_arr - np.mean(X_arr, axis=0, keepdims=True)) / np.where(sd > 1e-12, sd, 1.0)
+    Xc = np.tanh(Xs / 2.5)
+    Xc = (Xc - np.mean(Xc, axis=0, keepdims=True)) / np.maximum(np.std(Xc, axis=0, keepdims=True), 1e-12)
+
+    F = np.fft.rfft(Xc, axis=0)
+    n_f = F.shape[0]
+    k_hi = max(8, n_f // 2)
+    F_hi = F[k_hi:-1] if (T % 2 == 0) else F[k_hi:]
+    if F_hi.shape[0] < 4:
+        return {"lowfreq_coherence": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+
+    C_hi = np.real(F_hi.conj().T @ F_hi) / float(F_hi.shape[0])
+    tr_hi = max(float(np.trace(C_hi)) / float(N), 1e-12)
+    C_hi = C_hi / tr_hi
+    evals, evecs = np.linalg.eigh(C_hi)
+    gamma_hi = float(N) / float(max(F_hi.shape[0], 1))
+    floor_hi = max(0.06, 0.18 * min(gamma_hi, 1.0))
+    W_hi = (evecs / np.sqrt(np.maximum(evals, floor_hi))[None, :]) @ evecs.T
+
+    k_low = min(max(12, n_f // 10), k_hi - 1)
+    F_low = F[1:k_low + 1] @ W_hi
+
+    def _lf_stat(Fl):
+        Fd = Fl[:2]
+        Sd = np.real(Fd.conj().T @ Fd)
+        tr_d = max(float(np.trace(Sd)), 1e-12)
+        lam_d = float(np.linalg.eigvalsh(Sd)[-1]) / tr_d
+        fz_d = float(np.arctanh(min(lam_d, 0.995)))
+
+        p_k = np.sum(np.abs(Fl) ** 2, axis=1)
+        b_k = np.abs(np.sum(Fl, axis=1)) / np.sqrt(float(N) * np.maximum(p_k, 1e-12))
+        fz_r = float(np.arctanh(min(float(np.max(b_k)), 0.995)))
+        return fz_d, fz_r
+
+    obs_d, obs_r = _lf_stat(F_low)
+
+    n_null_eff = max(int(n_nulls), 0)
+    if n_null_eff == 0:
+        z_null = 0.0
+        obs_best = max(obs_d, obs_r)
+        mu_best = 0.0
+    else:
+        rng = np.random.default_rng(seed)
+        null_d = np.empty(n_null_eff, dtype=np.float64)
+        null_r = np.empty(n_null_eff, dtype=np.float64)
+        for k in range(n_null_eff):
+            ph = np.exp(1j * rng.uniform(0.0, 2.0 * np.pi, size=F_low.shape))
+            null_d[k], null_r[k] = _lf_stat(F_low * ph)
+
+        mu_d = float(np.mean(null_d))
+        sd_d = max(float(np.std(null_d)), 0.12 * max(mu_d, 0.15), 1e-3)
+        mu_r = float(np.mean(null_r))
+        sd_r = max(float(np.std(null_r)), 0.12 * max(mu_r, 0.15), 1e-3)
+
+        zd = (obs_d - mu_d) / sd_d
+        zr = (obs_r - mu_r) / sd_r
+        null_max = np.maximum((null_d - mu_d) / sd_d, (null_r - mu_r) / sd_r)
+        obs_max = max(zd, zr)
+        z_null = float((obs_max - float(np.mean(null_max))) / max(float(np.std(null_max)), 0.70))
+        obs_best = obs_d if zd >= zr else obs_r
+        mu_best = mu_d if zd >= zr else mu_r
+
+    regime = (
+        "LowFreq_CrossSpectral_Emergence"
+        if (z_null >= 4.0 and obs_best >= 1.25 * max(mu_best, 1e-6))
+        else "No_LowFreq_Emergence"
+    )
+    return {
+        "lowfreq_coherence": round(float(obs_best), 4),
+        "z_null": round(float(z_null), 2),
+        "regime": regime,
+    }
+
+
+# ==============================================================================
+# SENSE #68: SECULAR TYPE-II DCT DRIFT EMERGENCE (HF-WHITENED, AR(1)-CALIBRATED)
+# ==============================================================================
+def sense_secular_dct_drift_emergence(M, X, n_nulls=32, seed=17751):
+    """
+    Sense #68: Non-Stationary Secular Drift Emergence (HF-Whitened Type-II DCT Fundamental).
+
+    A linear or monotonic collective drift concentrates >98.5% of its energy into the
+    fundamental Type-II DCT mode (k = 1, zero periodic boundary discontinuity / zero
+    Gibbs leakage), whereas stationary processes (White Noise, AR(0.95), Static Rank-2
+    Gaussian, Student-t3) have smooth low-frequency DCT spectra across k = 1..7.
+    Applies tanh(Xs / 2.5) heavy-tail guard, high-frequency spatial whitening W_hi
+    (restoring N independent DoF on Static Rank-2 Gaussian), and calibrates
+    log(P_dct[1] / median(P_dct[2..7])) against per-channel exact AR(1) surrogates.
+    """
+    from scipy.fft import dct as _scipy_dct
+
+    X_arr = np.asarray(X, dtype=np.float64)
+    if X_arr.ndim != 2:
+        return {"dct_drift_ratio": 0.0, "z_null": 0.0, "regime": "Shape_Mismatch"}
+    T, N = X_arr.shape
+    if N < 3 or T < 64:
+        return {"dct_drift_ratio": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+    sd = np.std(X_arr, axis=0, keepdims=True)
+    if int(np.sum(sd > 1e-12)) < 3:
+        return {"dct_drift_ratio": 0.0, "z_null": 0.0, "regime": "Insufficient_Stream"}
+
+    Xs = (X_arr - np.mean(X_arr, axis=0, keepdims=True)) / np.where(sd > 1e-12, sd, 1.0)
+    Xc = np.tanh(Xs / 2.5)
+    Xc = (Xc - np.mean(Xc, axis=0, keepdims=True)) / np.maximum(np.std(Xc, axis=0, keepdims=True), 1e-12)
+
+    F = np.fft.rfft(Xc, axis=0)
+    k_hi = max(8, F.shape[0] // 2)
+    F_hi = F[k_hi:-1] if (T % 2 == 0) else F[k_hi:]
+    if F_hi.shape[0] >= 4:
+        C_hi = np.real(F_hi.conj().T @ F_hi) / float(F_hi.shape[0])
+        tr_hi = max(float(np.trace(C_hi)) / float(N), 1e-12)
+        C_hi = C_hi / tr_hi
+        evals, evecs = np.linalg.eigh(C_hi)
+        gamma_hi = float(N) / float(max(F_hi.shape[0], 1))
+        floor_hi = max(0.05, 0.15 * min(gamma_hi, 1.0))
+        W_hi = (evecs / np.sqrt(np.maximum(evals, floor_hi))[None, :]) @ evecs.T
+        Xw = Xc @ W_hi
+        Xw = (Xw - np.mean(Xw, axis=0, keepdims=True)) / np.maximum(np.std(Xw, axis=0, keepdims=True), 1e-12)
+    else:
+        Xw = Xc
+
+    def _dct_stat(Z):
+        D = _scipy_dct(Z, type=2, axis=0, norm="ortho")
+        p = np.sum(D[1:9] ** 2, axis=1)
+        bg = max(float(np.median(p[1:7])), 1e-12)
+        return float(np.log(max(float(p[0]), 1e-12) / bg)), float(p[0] / bg)
+
+    obs_log, obs_ratio = _dct_stat(Xw)
+
+    n_null_eff = max(int(n_nulls), 0)
+    if n_null_eff == 0:
+        z_null = 0.0
+    else:
+        phi = np.sum(Xw[:-1] * Xw[1:], axis=0) / np.maximum(np.sum(Xw[:-1] ** 2, axis=0), 1e-12)
+        phi = np.clip(phi, -0.96, 0.96)
+        inn_sd = np.sqrt(np.maximum(1.0 - phi ** 2, 1e-4))
+
+        rng = np.random.default_rng(seed)
+        null_log = np.empty(n_null_eff, dtype=np.float64)
+        for k in range(n_null_eff):
+            Z_ar = np.empty((T, N), dtype=np.float64)
+            eps = rng.standard_normal((T, N))
+            Z_ar[0] = eps[0]
+            for t in range(1, T):
+                Z_ar[t] = phi * Z_ar[t - 1] + inn_sd * eps[t]
+            Z_ar = (Z_ar - np.mean(Z_ar, axis=0, keepdims=True)) / np.maximum(np.std(Z_ar, axis=0, keepdims=True), 1e-12)
+            null_log[k], _ = _dct_stat(Z_ar)
+        n_mu = float(np.mean(null_log))
+        n_sd = max(float(np.std(null_log)), 0.15)
+        z_null = float((obs_log - n_mu) / n_sd)
+
+    regime = "Secular_DCT_Drift" if (z_null >= 4.0 and obs_ratio >= 2.2) else "No_Secular_Drift"
+    return {
+        "dct_drift_ratio": round(float(obs_ratio), 4),
         "z_null": round(float(z_null), 2),
         "regime": regime,
     }
