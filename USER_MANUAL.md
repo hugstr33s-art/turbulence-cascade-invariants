@@ -56,3 +56,17 @@ PYTHONPATH=../watchmaker-time-irreversibility python3 audits/watchmaker_v606_sgs
 1. **Always use `rfftn` / `irfftn` (`s=(N, N, N)`):** `make_grid` returns half-complex `kz = rfftfreq(N)`. Passing full `fftn` arrays into `sgs_force_hat` will raise a shape mismatch.
 2. **Watch for Inviscid Euler Transients:** When testing zero-viscosity (`nu = 0`) truncated Euler from a low-$k$ initial condition under RK2/RK4, expect a nonzero forward arrow of time (`d ~ -3.3` in Watchmaker) during the UV-equipartition thermalization transient—do not misinterpret that transient as an SGS bug.
 3. **Never Evaluate Watchmaker Gears Individually:** When auditing SGS trajectories with Watchmaker v6.0.6, always pass the full shell-energy/enstrophy trajectory `(T, 4)` through the whole clock (`watchmaker_v60_core_audit` and `whole_clock_state_distance(..., base_recordings=...)`). Treat `l4_shift >> arcsinh_shift` as a diagnostic clue to inspect which symmetry sector (`G27D`/`G27E`) woke up, not automatically as noise.
+
+---
+
+## Watchmaker v9.0 ("God's Clock Edition") Second-Look Audit
+
+Run the upgraded v9.0 second-look SGS audit (8 Faces + 11 Pure-Math Pillars + Face 8 Algebraic Reference Manifold from viscous DNS):
+
+```bash
+PYTHONPATH=/path/to/watchmaker-time-irreversibility python3 audits/watchmaker_v90_sgs_second_look_audit.py
+```
+
+**Verified Second-Look Findings (`N=12`, 6 seeds):**
+- **Pillar 9 Resonant 3-Wave Bispectrum:** `dns_viscous` measures `-0.334`; `GI-Vreman-SVS-Boost` stays closest (`-0.408`), whereas classical eddy-viscosity closures (`Vreman`, `WALE`, `Sigma`) over-damp 3-wave coupling by ~2.5× (`-0.849 / -0.826 / -0.833`) and flip Pillar 8 `Iso-KPZ` strongly upward (`+0.258 to +0.276` vs. DNS `-0.170`).
+- **Face 8 Unified Core Compass (`DNS -> Closure`):** `GI-Vreman-SVS-Boost` surfaces `SLOWING_DOWN/DILATED | 3BODY_WIRING_CHANGED | SINGLE_GEAR_SPIKE(G27D_NonAbelianHolonomy) | RESONANT_3WAVE`, capturing its active backscatter/vortex-stretching dynamics cleanly.
