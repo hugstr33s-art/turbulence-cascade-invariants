@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use Turbulence Cascade Invariants (cascade_sgs.py or the operator senses audits), please cite this software."
+title: "Turbulence Cascade Invariants: Gauge-Invariant SGS Closures, Canonical Cartesian Split, and Operator Senses"
+version: "0.2.1"
+doi: "10.5281/zenodo.25108947"
+date-released: "2026-12-13"
+license: "MIT"
+authors:
+  - family-names: "Kelley"
+    given-names: "Christopher Daniel"
+  - name: "Soren"
+keywords:
+  - turbulence
+  - large-eddy-simulation
+  - subgrid-scale
+  - navier-stokes
+  - invariants
+  - time-irreversibility

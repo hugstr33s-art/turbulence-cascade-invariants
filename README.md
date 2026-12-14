@@ -1,5 +1,7 @@
 # `turbulence-cascade-invariants`
 
+> **User's Manual (Humans & AI Agents):** See **[`USER_MANUAL.md`](USER_MANUAL.md)** for installation, programmatic contracts, and the **[Watchmaker v6.0.6 SGS Temporal Fidelity Audit](audits/watchmaker_v606_sgs_temporal_audit.py)** (verifying temporal arrow-of-time preservation & `G27D`/`G27E` commutator breakouts across LES closures).
+
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25108947.svg)](https://doi.org/10.5281/zenodo.25108947)
 
 Scale-safe, zero-extra-FFT algebraic Subgrid-Scale (SGS) turbulence models in pure **NumPy / SciPy**, derived from the exact 3D Cayley–Hamilton decomposition of the velocity gradient tensor $A = \nabla \mathbf{u} = \mathbf{S} + \boldsymbol{\Omega}$, with **zero additional free parameters** beyond Vreman's standard fixed constant $c_v = 2.5 C_S^2$ ($C_S = 0.17$).
