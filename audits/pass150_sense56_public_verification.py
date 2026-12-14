@@ -7,6 +7,12 @@ Pass 150 Public Standalone Verification:
 Zero-HPC, CPU-only, deterministic (< 0.3s total runtime).
 Repository: https://github.com/hugstr33s-art/turbulence-cascade-invariants
 """
+# [auto-path-guard]
+import os as _os, sys as _sys
+_p = _os.path.abspath(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'senses'))
+if _p not in _sys.path: _sys.path.insert(0, _p)
+_p = _os.path.abspath(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
+if _p not in _sys.path: _sys.path.insert(0, _p)
 import time
 import numpy as np
 import operator_senses_v5 as os5

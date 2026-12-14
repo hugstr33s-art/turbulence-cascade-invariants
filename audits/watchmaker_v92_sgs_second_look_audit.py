@@ -13,6 +13,12 @@ Upgrades the v6.0.6 audit with Watchmaker v9.2's 8 Faces + 12 Pure-Math Pillars:
 Usage:
     PYTHONPATH=../watchmaker-time-irreversibility python3 audits/watchmaker_v92_sgs_second_look_audit.py
 """
+# [auto-path-guard]
+import os as _os, sys as _sys
+_p = _os.path.abspath(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'senses'))
+if _p not in _sys.path: _sys.path.insert(0, _p)
+_p = _os.path.abspath(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
+if _p not in _sys.path: _sys.path.insert(0, _p)
 import math
 import os
 import sys

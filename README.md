@@ -250,6 +250,16 @@ PYTHONPATH=../watchmaker-time-irreversibility python3 audits/watchmaker_v92_sgs_
 
 ---
 
+
+## Clean Repository Layout
+
+- **Root (Active Engine & Docs):** `cascade_sgs.py`, `README.md`, `USER_MANUAL.md`, `CITATION.cff`, `LICENSE`, `requirements.txt`.
+- **`audits/` (Active Benchmarks & Audits):** `watchmaker_v92_sgs_second_look_audit.py`, `pass150_sense56_public_verification.py`, `benchmark_causalrivers_operator_skew.py`, `benchmark_skab_zero_training.py`.
+- **`audits/senses/`:** Complete `operator_senses_v1.py`–`v5.py` chain + `pure_math_sensory_field.py`.
+- **`audits/legacy/`:** Earlier Watchmaker v6.0.6 and v9.0 cross-repo audit scripts.
+- **`audits/history/`:** Archived historical Pass 91–149 verification scripts and JSON logs.
+- **`docs/release_notes/`:** Historical `RELEASE_NOTES_v0.*.md` files.
+
 ## Cross-Repo Pure-Math Research Suite
 
 | Repository | Focus | Zenodo Concept DOI |

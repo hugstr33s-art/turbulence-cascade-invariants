@@ -17,6 +17,12 @@ shuffle=False protocol and official core/metrics.py:
 Zero neural-network training, zero GPUs, zero test-set leakage (~95 ms total across all 34 CSVs).
 Repository: https://github.com/hugstr33s-art/turbulence-cascade-invariants
 """
+# [auto-path-guard]
+import os as _os, sys as _sys
+_p = _os.path.abspath(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), 'senses'))
+if _p not in _sys.path: _sys.path.insert(0, _p)
+_p = _os.path.abspath(_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..'))
+if _p not in _sys.path: _sys.path.insert(0, _p)
 import argparse
 import os
 import sys
