@@ -268,3 +268,17 @@ PYTHONPATH=../watchmaker-time-irreversibility python3 audits/watchmaker_v92_sgs_
 | [`turbulence-cascade-invariants`](https://github.com/hugstr33s-art/turbulence-cascade-invariants) | 3D Navier-Stokes LES SGS closures (`GI-Vreman-SVS`, Canonical Cartesian Split) & Operator Senses | [`10.5281/zenodo.25108947`](https://doi.org/10.5281/zenodo.25108947) |
 | [`yang-mills-lattice-invariants`](https://github.com/hugstr33s-art/yang-mills-lattice-invariants) | 3D/4D $SU(N)$ Lattice Yang-Mills Monte Carlo suite, complex mobility hysteresis & Operator Senses | [`10.5281/zenodo.25108949`](https://doi.org/10.5281/zenodo.25108949) |
 | [`neumann-weil-lift`](https://github.com/hugstr33s-art/neumann-weil-lift) | Neumann-Weil explicit-formula spectral lift, BSD ranks & Quantum Phase Compass | [`10.5281/zenodo.25108871`](https://doi.org/10.5281/zenodo.25108871) |
+
+## Chronostic Astrarium v2.3.0 (7-Sphere, 84-Clock) Re-Audit
+
+Using the compiled [Chronostic Astrarium v2.3.0](https://github.com/hugstr33s-art/chronostic-astrarium-v2) (84 coupled clocks), `audits/astrarium_v23_sgs_audit.py` anchors the 7-Sphere baseline strictly on held-out viscous DNS (`seeds 10, 11`) and scores held-out `seed 42` closures across energy, vorticity, helicity, and spectral shells:
+
+| Model | `fleet_R` | `tau` | `|radial|` | `dipole` | `nl_lock` | 84-Clock Verdict |
+| :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+| `dns_viscous` (held-out) | 10.316 | +2.651 | 1.322 | 1.272 | 0.860 | Constellation Locked / Balanced Cruise |
+| `Vreman` | 10.225 | +2.779 | 0.673 | 3.638 | 0.660 | Constellation Locked / Balanced Cruise |
+| `GI-Vreman-SVS-Boost` | 10.093 | -4.103 | 2.114 | 4.766 | 0.793 | Outside-In Boundary Fault (`-Z` vorticity/helicity sphere) |
+| `WALE` | 9.811 | -2.105 | 0.036 | 3.417 | 0.994 | Outside-In Boundary Fault (`-Z` vorticity/helicity sphere) |
+| `Sigma` | 10.181 | +2.651 | 0.582 | 4.537 | 0.881 | Outside-In Boundary Fault (`-Z` vorticity/helicity sphere) |
+| `euler_inviscid` | 10.052 | +2.966 | 1.581 | 3.652 | 0.922 | Outside-In Boundary Fault (`+X` low-k energy pile-up) |
+| `DNS_SpectralClone` (null) | 10.225 | -2.268 | 0.000 | 0.000 | 0.248 | Constellation Locked (`3.47x` lower `nl_lock` than DNS) |
