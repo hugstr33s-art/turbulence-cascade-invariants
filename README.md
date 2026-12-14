@@ -233,3 +233,28 @@ python3 audits/pass150_sense56_public_verification.py
 ```
 
 
+
+---
+
+## Watchmaker v9.2 (God's Clock Edition — Pillar 12 `SpNR12`) Second-Look Audit
+
+Pair `cascade_sgs.py` with the full 8-Face, 12-Pillar **Watchmaker v9.2.0** clock (`watchmaker-time-irreversibility`) to audit 3D LES closures for both temporal arrow-of-time fidelity and Pillar 12 Spatial Non-Reciprocity (`SpNR12`):
+
+```bash
+PYTHONPATH=../watchmaker-time-irreversibility python3 audits/watchmaker_v92_sgs_second_look_audit.py
+```
+
+**Verified Live Output (`N=12`, 6 seeds, `29.1s` CPU):**
+- **`DNS -> GI-Vreman-SVS-Boost`:** `geo = 50.7°`, `FA = +0.410`, `Brth = 1.35`, and **`P12_SpNR = -0.003`** — matching viscous DNS (`P12_SpNR = +0.000`) with zero artificial spatial non-reciprocity injection.
+- **`DNS -> Vreman / WALE / Sigma`:** `geo = 38.8°–39.1°`, flips `ISOTROPIC_KPZ_UPWARD`, and injects positive spatial non-reciprocity (`P12_SpNR = +0.059 to +0.064`).
+
+---
+
+## Cross-Repo Pure-Math Research Suite
+
+| Repository | Focus | Zenodo Concept DOI |
+| :--- | :--- | :--- |
+| [`watchmaker-time-irreversibility`](https://github.com/hugstr33s-art/watchmaker-time-irreversibility) | Watchmaker v9.2.0 (8 Faces + 12 Pillars) + Night-Watch, Heart-Watch & Guardian-Angel v0.3 | [`10.5281/zenodo.25155760`](https://doi.org/10.5281/zenodo.25155760) |
+| [`turbulence-cascade-invariants`](https://github.com/hugstr33s-art/turbulence-cascade-invariants) | 3D Navier-Stokes LES SGS closures (`GI-Vreman-SVS`, Canonical Cartesian Split) & Operator Senses | [`10.5281/zenodo.25108947`](https://doi.org/10.5281/zenodo.25108947) |
+| [`yang-mills-lattice-invariants`](https://github.com/hugstr33s-art/yang-mills-lattice-invariants) | 3D/4D $SU(N)$ Lattice Yang-Mills Monte Carlo suite, complex mobility hysteresis & Operator Senses | [`10.5281/zenodo.25108949`](https://doi.org/10.5281/zenodo.25108949) |
+| [`neumann-weil-lift`](https://github.com/hugstr33s-art/neumann-weil-lift) | Neumann-Weil explicit-formula spectral lift, BSD ranks & Quantum Phase Compass | [`10.5281/zenodo.25108871`](https://doi.org/10.5281/zenodo.25108871) |

@@ -70,3 +70,13 @@ PYTHONPATH=/path/to/watchmaker-time-irreversibility python3 audits/watchmaker_v9
 **Verified Second-Look Findings (`N=12`, 6 seeds):**
 - **Pillar 9 Resonant 3-Wave Bispectrum:** `dns_viscous` measures `-0.334`; `GI-Vreman-SVS-Boost` stays closest (`-0.408`), whereas classical eddy-viscosity closures (`Vreman`, `WALE`, `Sigma`) over-damp 3-wave coupling by ~2.5× (`-0.849 / -0.826 / -0.833`) and flip Pillar 8 `Iso-KPZ` strongly upward (`+0.258 to +0.276` vs. DNS `-0.170`).
 - **Face 8 Unified Core Compass (`DNS -> Closure`):** `GI-Vreman-SVS-Boost` surfaces `SLOWING_DOWN/DILATED | 3BODY_WIRING_CHANGED | SINGLE_GEAR_SPIKE(G27D_NonAbelianHolonomy) | RESONANT_3WAVE`, capturing its active backscatter/vortex-stretching dynamics cleanly.
+
+---
+
+## Watchmaker v9.2 (Pillar 12 `SpNR12`) Second-Look Audit
+
+```bash
+PYTHONPATH=../watchmaker-time-irreversibility python3 audits/watchmaker_v92_sgs_second_look_audit.py
+```
+
+- **Verified Live (`N=12`, 6 seeds):** `GI-Vreman-SVS-Boost` matches viscous DNS on Pillar 12 Spatial Non-Reciprocity (`P12_SpNR = -0.003` vs. DNS `+0.000`; `geo = 50.7°`, `FA = +0.410`, `Brth = 1.35`), whereas `Vreman / WALE / Sigma` drift to `P12_SpNR = +0.059 to +0.064` with `ISOTROPIC_KPZ_UPWARD`.
