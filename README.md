@@ -282,3 +282,18 @@ Using the compiled [Chronostic Astrarium v2.3.0](https://github.com/hugstr33s-ar
 | `Sigma` | 10.181 | +2.651 | 0.582 | 4.537 | 0.881 | Outside-In Boundary Fault (`-Z` vorticity/helicity sphere) |
 | `euler_inviscid` | 10.052 | +2.966 | 1.581 | 3.652 | 0.922 | Outside-In Boundary Fault (`+X` low-k energy pile-up) |
 | `DNS_SpectralClone` (null) | 10.225 | -2.268 | 0.000 | 0.000 | 0.248 | Constellation Locked (`3.47x` lower `nl_lock` than DNS) |
+
+## Chronostic Astrarium v4 — Helic Edition (4,032-Clock) Audit
+
+Using **Chronostic Astrarium v4 — Helic Edition (`4.0.0rc1`, 4,032 live clocks)** via `audits/astrarium_v4_helic_sgs_audit.py` (with `V4HelicFieldDecoder` from `guardian-angel`), the 4 cascade bands are mounted onto the tetrahedron (`A = Low-k [1,2)`, `B = Inertial Mid-k [2,3)`, `C = Subgrid High-k [3,∞)`, `D = Global Energy/Enstrophy/Helicity Apex`, untouched by the A–B–C ring and recovered indirectly to `~1e-14`). Anchored strictly on held-out Viscous DNS (`seeds 10, 11`), live scoring of `seed 42` (`305.7 s` Linux CPU):
+
+| Model | `peak336` (Find Peak) | `norm_spin[A,B,C,D]` | `chiral_D` | `quad_D` | `max_contact` | `ind_D` |
+| :--- | :--- | :--- | ---: | ---: | :--- | ---: |
+| `dns_viscous` (held-out) | `5.30 @ B/V06/+Z` | `[0.01, 0.00, 0.00, 0.01]` | `0.0149` | `0.0843` | `CA: 0.95` | `1.1e-14` |
+| `GI-Vreman-SVS-Boost` | `5.58 @ D/V06/-Y` | `[0.00, 0.00, 0.00, 0.00]` | `0.0129` | `0.4129` | `CA: 1.13` | `9.9e-16` |
+| `Vreman` | `5.55 @ C/V08/+Y` | `[0.00, 0.00, 0.00, 0.00]` | `0.0136` | `0.0742` | `CA: 1.12` | `1.7e-14` |
+| `euler_inviscid` | `5.43 @ D/V01/+Y` | `[0.00, 0.00, 0.00, 0.00]` | `0.0001` | `0.0854` | `CD: 0.83` | `4.5e-15` |
+| `DNS_SpectralClone` (null) | **`11.69 @ D/V08/+X`** | `[0.00, 0.00, 0.00, 0.00]` | `0.0010` | `0.0407` | `BC: 0.36` | `1.8e-14` |
+
+- **Irreversible Cascade Arrow (`chiral_D`):** Viscous DNS (`0.0149`), `Vreman` (`0.0136`), and `GI-Vreman-SVS-Boost` (`0.0129`) preserve the 5-neighbor chiral wave on Apex `D`, whereas time-reversible `euler_inviscid` collapses `149×` (`0.0001`) and phase-randomized `DNS_SpectralClone` collapses `15×` (`0.0010`).
+- **336-Seat Phase Break (`peak336`) & SVS Quadrupole (`quad_D`):** The 336-seat `Find peak` spikes `2.2×` on the phase-scrambled clone (`11.69 @ D/V08/+X` vs. `5.30–5.58`) while `CA` contact collapses (`0.95 -> BC: 0.36`). `GI-Vreman-SVS-Boost` displays a `4.9×` Apex `D` quadrupole signature (`0.4129` vs. `0.0843` DNS / `0.0742` Vreman), reflecting its explicit vortex-stretching / strain self-amplification redistribution.
