@@ -285,7 +285,7 @@ Using the compiled [Chronostic Astrarium v2.3.0](https://github.com/hugstr33s-ar
 
 ## Chronostic Astrarium v4 — Helic Edition (4,032-Clock) Audit
 
-Using **Chronostic Astrarium v4 — Helic Edition (`4.0.0rc1`, 4,032 live clocks)** via `audits/astrarium_v4_helic_sgs_audit.py` (with `V4HelicFieldDecoder` from `guardian-angel`), the 4 cascade bands are mounted onto the tetrahedron (`A = Low-k [1,2)`, `B = Inertial Mid-k [2,3)`, `C = Subgrid High-k [3,∞)`, `D = Global Energy/Enstrophy/Helicity Apex`, untouched by the A–B–C ring and recovered indirectly to `~1e-14`). Anchored strictly on held-out Viscous DNS (`seeds 10, 11`), live scoring of `seed 42` (`305.7 s` Linux CPU):
+Using **[Chronostic Astrarium v4 — Helic Edition (`4.0.0rc1`, 4,032 live clocks)](https://github.com/hugstr33s-art/chronostic-astrarium-v4)** via `audits/astrarium_v4_helic_sgs_audit.py` (with `V4HelicFieldDecoder` from [`guardian-angel`](https://github.com/hugstr33s-art/guardian-angel)), the 4 cascade bands are mounted onto the tetrahedron (`A = Low-k [1,2)`, `B = Inertial Mid-k [2,3)`, `C = Subgrid High-k [3,∞)`, `D = Global Energy/Enstrophy/Helicity Apex`, untouched by the A–B–C ring and recovered indirectly to `~1e-14`). Anchored strictly on held-out Viscous DNS (`seeds 10, 11`), live scoring of `seed 42` (`305.7 s` Linux CPU):
 
 | Model | `peak336` (Find Peak) | `norm_spin[A,B,C,D]` | `chiral_D` | `quad_D` | `max_contact` | `ind_D` |
 | :--- | :--- | :--- | ---: | ---: | :--- | ---: |
