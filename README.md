@@ -4,6 +4,8 @@
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25108947.svg)](https://doi.org/10.5281/zenodo.25108947)
 
+> **Repository map and version cues:** See [`REPOSITORY_MAP.md`](REPOSITORY_MAP.md) for the primary implementation, audit categories, and the distinction between the repository release and the core operator version.
+
 Scale-safe, zero-extra-FFT algebraic Subgrid-Scale (SGS) turbulence models in pure **NumPy / SciPy**, derived from the exact 3D Cayley–Hamilton decomposition of the velocity gradient tensor $A = \nabla \mathbf{u} = \mathbf{S} + \boldsymbol{\Omega}$, with **zero additional free parameters** beyond Vreman's standard fixed constant $c_v = 2.5 C_S^2$ ($C_S = 0.17$).
 
 > **Scope & Honest Caveat:** Verified across 3D periodic turbulence (rotating, extreme `4:1:1` and `2:1:1` stretched grids, forced chiral, decaying isotropic, $Re = 1600$ Taylor–Green Vortex, inviscid $\nu = 0$, 2:1:1 Kelvin–Helmholtz shear transition, and 5 RNG-sampled blind out-of-distribution flows) plus an analytical 3D near-wall profile and transitional 3D channel flow. **Not yet validated on high-$Re_\tau$ fully developed wall-bounded turbulent channels or compressible/shocked flows.**
